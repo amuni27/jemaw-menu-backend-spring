@@ -6,6 +6,7 @@ import com.agafari.com.billing.PaymentMetadata;
 import com.agafari.com.billing.PriceInterval;
 import com.agafari.com.billing.port.ExpireResult;
 import com.agafari.com.billing.port.GuardedProviderClient;
+import com.agafari.com.billing.port.ListingIncompleteException;
 import com.agafari.com.billing.port.ProviderBilling;
 import com.agafari.com.billing.port.ProviderCapabilities;
 import com.agafari.com.billing.port.ProviderInvoiceState;
@@ -32,16 +33,19 @@ import com.stripe.exception.InvalidRequestException;
 import com.stripe.exception.RateLimitException;
 import com.stripe.exception.StripeException;
 import com.stripe.model.Charge;
+import com.stripe.model.Event;
 import com.stripe.model.Invoice;
 import com.stripe.model.InvoiceLineItem;
 import com.stripe.model.InvoicePayment;
 import com.stripe.model.PaymentIntent;
 import com.stripe.model.Refund;
+import com.stripe.model.StripeCollection;
 import com.stripe.model.Subscription;
 import com.stripe.model.SubscriptionItem;
 import com.stripe.model.checkout.Session;
 import com.stripe.net.HttpClient;
 import com.stripe.net.RequestOptions;
+import com.stripe.param.EventListParams;
 import com.stripe.param.InvoiceListParams;
 import com.stripe.param.InvoiceRetrieveParams;
 import com.stripe.param.PaymentIntentRetrieveParams;
@@ -66,8 +70,8 @@ import java.util.Optional;
  * <p>R5-02 implements Agafari-initiated initial checkout: session creation and expiry, webhook signatures, the re-fetch of a
  * first invoice (PO U1, D6) and the subscription re-fetch and immediate cancellation behind D4. R5-03 adds provider-initiated
  * renewals ({@code subscription_cycle} invoices, identified by their subscription) and the invoice and subscription state
- * re-fetches behind dunning and deletion. R5-05 adds refund submission and lookup (never settlement). Listing (R5-06) still
- * refuses; plan changes are R5-04.
+ * re-fetches behind dunning and deletion. R5-05 adds refund submission and lookup (never settlement). R5-06 adds payment
+ * discovery for reconciliation from {@code invoice.paid} events (never evidence); plan changes are R5-04.
  *
  * <p><b>Capabilities</b> (each from Stripe's API reference for API {@code 2026-10-28.endive}, recorded in the R5-02 report):
  * <ul>
@@ -726,9 +730,95 @@ public final class StripeProviderClient extends GuardedProviderClient {
         return new RefundSubmission(r.getId()); // SUBMITTED: never success, never settled (PO R5-05-A)
     }
 
+    // ---- reconciliation listing (SUB-R5-06, PO option A) ----
+
+    /** At most this many events are examined per listing; more means the listing is incomplete, never complete. */
+    static final int LISTING_CEILING = 500;
+    private static final long LISTING_PAGE = 100;
+    static final String PAID_EVENT = "invoice.paid";
+    /** The invoices the core can verify today: initial (D6) and renewal (R5-03). Plan changes (R5-04) and the rest are skipped. */
+    static final java.util.Set<String> LISTED_BILLING_REASONS = java.util.Set.of("subscription_create", ProviderInvoiceState.RENEWAL_REASON);
+    private static final tools.jackson.databind.ObjectMapper JSON = new tools.jackson.databind.ObjectMapper();
+
+    /**
+     * Discovery only. Lists {@code invoice.paid} events created in {@code [since, now]}, so an invoice created earlier but paid
+     * inside the window is found (an invoice listing can only filter by creation). Only each event's invoice id is used: the
+     * core re-fetches every invoice through {@link #verifyPayment} before anything changes, and neither the event's time nor
+     * its payload is evidence. A live-mode event refuses the whole listing; the 500-event ceiling, an inconsistent page or an
+     * unreadable event make it {@link ListingIncompleteException incomplete}, carrying what was found.
+     */
     @Override
     protected List<ProviderRecord> doListSince(Instant since, RecordType type) {
-        throw notAuthorized("reconciliation listing", "SUB-R5-06");
+        if (type != RecordType.PAYMENT) throw new ProviderRejectedException("Stripe lists payments only; invoice and subscription comparison is blocked (R4-14 G2)");
+        if (since == null) throw new ProviderRejectedException("A listing needs the start of its window");
+        requireAccount(); // AGF gate 8
+        long from = since.getEpochSecond(), until = clock.instant().getEpochSecond(); // a fixed upper bound keeps the pages stable
+        List<ProviderRecord> found = new java.util.ArrayList<>();
+        java.util.Set<String> seen = new java.util.HashSet<>();
+        int examined = 0, unreadable = 0, skipped = 0;
+        String after = null;
+        while (true) {
+            EventListParams.Builder params = EventListParams.builder().setType(PAID_EVENT).setLimit(LISTING_PAGE)
+                    .setCreated(EventListParams.Created.builder().setGte(from).setLte(until).build());
+            if (after != null) params.setStartingAfter(after);
+            EventListParams built = params.build();
+            StripeCollection<Event> page = call("event listing", () -> stripe.v1().events().list(built, RequestOptions.getDefault()));
+            List<Event> events = page.getData() == null ? List.of() : page.getData();
+            for (Event e : events) {
+                if (examined == LISTING_CEILING) throw incomplete("the ceiling of " + LISTING_CEILING + " events was reached", found, skipped);
+                examined++;
+                if (!Boolean.FALSE.equals(e.getLivemode())) throw new ProviderRejectedException("A live-mode or unlabelled event is refused while the R5 gates are open");
+                String invoice = paidInvoice(e);
+                if (invoice == null) {
+                    unreadable++;
+                    continue;
+                }
+                String reason = billingReason(e);
+                if (reason != null && !LISTED_BILLING_REASONS.contains(reason)) {
+                    skipped++;
+                    log.info("event=billing.stripe_listing_skipped invoice={} billingReason={}", invoice, reason);
+                    continue;
+                }
+                if (seen.add(invoice)) found.add(new ProviderRecord(invoice, RecordType.PAYMENT, e.getCreated() == null ? null : Instant.ofEpochSecond(e.getCreated())));
+            }
+            boolean more = Boolean.TRUE.equals(page.getHasMore());
+            if (more && events.isEmpty()) throw incomplete("Stripe reported more events but returned none", found, skipped);
+            if (more && examined >= LISTING_CEILING) throw incomplete("the ceiling of " + LISTING_CEILING + " events was reached", found, skipped);
+            if (!more) break;
+            after = events.get(events.size() - 1).getId();
+        }
+        if (unreadable > 0) throw incomplete(unreadable + " invoice.paid event(s) named no readable invoice", found, skipped);
+        log.info("event=billing.stripe_listing_complete examined={} listed={} skipped={}", examined, found.size(), skipped);
+        return found;
+    }
+
+    private static ListingIncompleteException incomplete(String reason, List<ProviderRecord> found, int skipped) {
+        return new ListingIncompleteException("Stripe listing incomplete: " + reason + " (listed " + found.size() + ", skipped " + skipped + ")", found);
+    }
+
+    /** The invoice id an {@code invoice.paid} event names, or null when it names none; nothing else of the payload is trusted. */
+    private static String paidInvoice(Event e) {
+        if (!PAID_EVENT.equals(e.getType())) return null;
+        tools.jackson.databind.JsonNode object = eventObject(e);
+        if (object == null || !"invoice".equals(object.path("object").asString(""))) return null;
+        String id = object.path("id").asString("");
+        return id.startsWith("in_") ? id : null;
+    }
+
+    /** Used only to skip an invoice the core can't verify; it never includes anything or counts as evidence. */
+    private static String billingReason(Event e) {
+        tools.jackson.databind.JsonNode object = eventObject(e);
+        String reason = object == null ? "" : object.path("billing_reason").asString("");
+        return reason.isEmpty() ? null : reason;
+    }
+
+    private static tools.jackson.databind.JsonNode eventObject(Event e) {
+        try {
+            String raw = e.getDataObjectDeserializer() == null ? null : e.getDataObjectDeserializer().getRawJson();
+            return raw == null ? null : JSON.readTree(raw);
+        } catch (RuntimeException unreadable) {
+            return null;
+        }
     }
 
     @Override
@@ -778,10 +868,6 @@ public final class StripeProviderClient extends GuardedProviderClient {
         } catch (IllegalArgumentException e) {
             return null;
         }
-    }
-
-    private static UnsupportedOperationException notAuthorized(String operation, String story) {
-        return new UnsupportedOperationException("Stripe " + operation + " is not implemented: it belongs to " + story + ", which is not authorized");
     }
 
     @Override

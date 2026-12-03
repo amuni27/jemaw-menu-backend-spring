@@ -258,6 +258,43 @@ public final class StripeFixtures {
         return json(e);
     }
 
+    /**
+     * AGF SUB-R5-06, <b>SYNTHETIC</b>: an {@code invoice.paid} event as {@code GET /v1/events} lists it, shaped after Stripe's API
+     * reference. Its invoice snapshot is deliberately thin (id, object, billing reason, plus {@code extra}): the adapter must use
+     * only the id. Not a captured sandbox listing; the authentic event-listing capture is a pre-activation item.
+     */
+    public static Map<String, Object> paidEvent(String invoiceRef, String billingReason, Instant created, Map<String, Object> extra) {
+        Map<String, Object> invoice = new LinkedHashMap<>();
+        invoice.put("id", invoiceRef);
+        invoice.put("object", "invoice");
+        invoice.put("livemode", false);
+        if (billingReason != null) invoice.put("billing_reason", billingReason);
+        invoice.putAll(extra);
+        Map<String, Object> e = new LinkedHashMap<>();
+        e.put("id", id("evt"));
+        e.put("object", "event");
+        e.put("api_version", "2026-10-28.endive");
+        e.put("created", created.getEpochSecond());
+        e.put("livemode", false);
+        e.put("type", "invoice.paid");
+        e.put("data", Map.of("object", invoice));
+        return e;
+    }
+
+    public static Map<String, Object> paidEvent(String invoiceRef, String billingReason, Instant created) {
+        return paidEvent(invoiceRef, billingReason, created, Map.of());
+    }
+
+    /** AGF SUB-R5-06, SYNTHETIC: one page of {@code GET /v1/events}. */
+    public static String eventPage(List<Map<String, Object>> events, boolean hasMore) {
+        Map<String, Object> m = new LinkedHashMap<>();
+        m.put("object", "list");
+        m.put("url", "/v1/events");
+        m.put("has_more", hasMore);
+        m.put("data", events);
+        return json(m);
+    }
+
     /** AGF gate 8: a recurring per-unit Price as the account returns it (synthetic); tests change one field to make it wrong. */
     public static Map<String, Object> price(String ref, long amountMinor, String currency, String interval) {
         Map<String, Object> m = new LinkedHashMap<>();

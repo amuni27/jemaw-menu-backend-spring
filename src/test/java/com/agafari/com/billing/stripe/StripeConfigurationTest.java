@@ -127,7 +127,7 @@ class StripeConfigurationTest {
     }
 
     /**
-     * Realigned by SUB-R5-02: listing (R5-06), renewal interpretation (R5-03) and schedules (R5-04) still refuse. SUB-R5-05:
+     * Realigned by SUB-R5-02: renewal interpretation (R5-03) and schedules (R5-04) still refuse. SUB-R5-05:
      * refunds and refund lookup are implemented, and refuse a request that isn't a Stripe invoice before any network call. With no Checkout URLs configured (PO D7), planning and session creation refuse before any network call.
      */
     @Test
@@ -135,8 +135,9 @@ class StripeConfigurationTest {
         enabledWith(env(TEST_KEY, WEBHOOK, null)).run(ctx -> {
             BillingStrategy strategy = ctx.getBean(BillingStrategy.class);
             PaymentProviderClient c = strategy.client();
-            List<Runnable> calls = List.of(
-                    () -> c.listSince(Instant.now(), RecordType.PAYMENT), () -> strategy.interpret(null, null), () -> strategy.onScheduleChange(null));
+            // AGF SUB-R5-06: payment listing is implemented; the blocked G2 record types refuse before any network call
+            assertThatThrownBy(() -> c.listSince(Instant.now(), RecordType.INVOICE)).isInstanceOf(com.agafari.com.billing.port.ProviderRejectedException.class).hasMessageContaining("G2");
+            List<Runnable> calls = List.of(() -> strategy.interpret(null, null), () -> strategy.onScheduleChange(null));
             for (Runnable call : calls) {
                 assertThatThrownBy(call::run).isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("not authorized").hasMessageContaining("SUB-R5-0");
             }

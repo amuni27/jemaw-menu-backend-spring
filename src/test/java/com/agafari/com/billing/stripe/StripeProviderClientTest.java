@@ -391,9 +391,11 @@ class StripeProviderClientTest {
         assertThat(StripeFixtures.SYNTHETIC).startsWith("SYNTHETIC");
     }
 
+    /** AGF SUB-R5-06: payment listing is now implemented (StripeListingContractTest); the blocked G2 record types still refuse. */
     @Test
-    void listingStillRefuses() {
-        assertThatThrownBy(() -> client.listSince(Instant.now(), com.agafari.com.billing.port.RecordType.PAYMENT)).isInstanceOf(UnsupportedOperationException.class)
-                .hasMessageContaining("SUB-R5-06");
+    void invoiceAndSubscriptionListingStillRefuse() {
+        for (com.agafari.com.billing.port.RecordType type : List.of(com.agafari.com.billing.port.RecordType.INVOICE, com.agafari.com.billing.port.RecordType.SUBSCRIPTION)) {
+            assertThatThrownBy(() -> client.listSince(Instant.now(), type)).isInstanceOf(com.agafari.com.billing.port.ProviderRejectedException.class).hasMessageContaining("G2");
+        }
     }
 }

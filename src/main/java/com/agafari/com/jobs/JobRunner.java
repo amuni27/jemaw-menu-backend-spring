@@ -306,6 +306,15 @@ public class JobRunner {
         }
     }
 
+    /**
+     * AGF SUB-R5-06 (B2): a provider call made by a provider-free job (the daily reconciliation) counts toward that provider's
+     * pause exactly as a provider job's outcome does: a timeout or rate limit adds one, anything else resets the count. Only
+     * {@code provider} is affected.
+     */
+    public void recordProviderCall(String provider, boolean timedOut) {
+        trackProvider(provider, timedOut ? JobFailurePolicy.Kind.TRANSIENT : JobFailurePolicy.Kind.PERMANENT);
+    }
+
     private void trackProvider(String provider, JobFailurePolicy.Kind kind) {
         if (provider == null) return;
         if (kind != JobFailurePolicy.Kind.TRANSIENT) {

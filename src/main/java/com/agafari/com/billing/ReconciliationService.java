@@ -3,6 +3,8 @@ package com.agafari.com.billing;
 import com.agafari.com.billing.port.BillingStrategy;
 import com.agafari.com.billing.port.ProviderPaymentStatus;
 import com.agafari.com.billing.port.ProviderRecord;
+import com.agafari.com.billing.port.ListingIncompleteException;
+import com.agafari.com.billing.port.ProviderTimeoutException;
 import com.agafari.com.billing.port.RecordType;
 import com.agafari.com.billing.port.VerifiedPayment;
 import com.agafari.com.billing.webhook.InboxService;
@@ -34,7 +36,9 @@ import java.util.Set;
  *   {@code CANCEL_REQUESTED} checkout past its expiry becomes {@code EXPIRED} or {@code CANCELLED}. A payment found later is
  *   still judged by its own payment time.</li>
  *   <li><b>Daily:</b> each payment the provider lists becomes an internal, idempotent reconciliation event processed by
- *   {@code inbox.process} with a fresh re-fetch (G4). The listing itself is never evidence.</li>
+ *   {@code inbox.process} with a fresh re-fetch (G4). The listing itself is never evidence. AGF SUB-R5-06: an incomplete,
+ *   failed or skipped listing is an audited coverage gap, and the daily provider calls respect and feed that provider's
+ *   pause (B2). The window is 3 days; longer outages need a separate reconciliation.</li>
  *   <li><b>Invariants:</b> a verified charge accounted for by nothing; a period whose invoice is no longer {@code PAID}; a
  *   ledger row the provider contradicts. Each becomes one restaurant-scoped exception of an approved code, the restaurant
  *   coming from the ledger row itself (G1). A timeout or a pending answer is not evidence and is only recorded.</li>
@@ -75,9 +79,12 @@ public class ReconciliationService {
     private final MonetizationLocks locks;
     private final AdminAuditService audit;
     private final TransactionTemplate transaction;
+    private final org.springframework.beans.factory.ObjectProvider<com.agafari.com.jobs.JobRunner> runner; // AGF SUB-R5-06 (B2): the per-provider pause
 
     public ReconciliationService(JdbcTemplate jdbc, BillingStrategyRegistry registry, PaymentOutcomeService outcomes, CheckoutService checkouts, InboxService inbox,
-                                 ExceptionService exceptions, MonetizationLocks locks, AdminAuditService audit, PlatformTransactionManager transactions) {
+                                 ExceptionService exceptions, MonetizationLocks locks, AdminAuditService audit, PlatformTransactionManager transactions,
+                                 org.springframework.beans.factory.ObjectProvider<com.agafari.com.jobs.JobRunner> runner) {
+        this.runner = runner;
         this.jdbc = jdbc;
         this.registry = registry;
         this.outcomes = outcomes;
@@ -127,14 +134,26 @@ public class ReconciliationService {
         int created = 0, flagged = 0, unverifiable = 0;
         Instant since = now.minus(LOOKBACK);
         for (BillingStrategy strategy : activeStrategies()) {
+            String provider = strategy.provider();
+            if (paused(provider)) { // B2: a paused provider isn't called; that is a gap, never a clean run
+                unverifiable += coverageGap(provider, since, "listing skipped: the provider is paused");
+                continue;
+            }
             List<ProviderRecord> listed;
+            String gap = null;
             try {
                 listed = strategy.client().listSince(since, RecordType.PAYMENT);
+                providerCall(provider, false);
             } catch (ProviderCallInTransactionException e) {
                 throw e;
+            } catch (ListingIncompleteException e) {
+                providerCall(provider, false);
+                listed = e.partial(); // still discovery only; the gap is recorded below
+                gap = e.getMessage();
             } catch (RuntimeException e) {
-                log.warn("event=billing.reconcile_listing_failed provider={} cause={}", strategy.provider(), e.getClass().getSimpleName());
-                unverifiable++;
+                providerCall(provider, e instanceof ProviderTimeoutException);
+                log.warn("event=billing.reconcile_listing_failed provider={} cause={}", provider, e.getClass().getSimpleName());
+                unverifiable += coverageGap(provider, since, "listing failed: " + e.getClass().getSimpleName());
                 continue;
             }
             Set<String> refs = new LinkedHashSet<>();
@@ -149,6 +168,7 @@ public class ReconciliationService {
                     reconciled(ref, "listed payment queued for verification provider=" + strategy.provider());
                 }
             }
+            if (gap != null) unverifiable += coverageGap(provider, since, gap);
         }
         flagged += unaccountedCharges();
         flagged += periodsWithoutPaidInvoice();
@@ -203,13 +223,19 @@ public class ReconciliationService {
                 Timestamp.from(since), BATCH)) {
             BillingStrategy strategy = registry.forProvider((String) p.get("provider")).filter(s -> outcomes.billingActive(s.market())).orElse(null);
             if (strategy == null) continue;
-            String ref = (String) p.get("provider_payment_ref");
+            String ref = (String) p.get("provider_payment_ref"), provider = (String) p.get("provider");
+            if (paused(provider)) { // B2
+                unverifiable += unverifiable(ref, "provider paused");
+                continue;
+            }
             VerifiedPayment v;
             try {
                 v = strategy.client().verifyPayment(ref);
+                providerCall(provider, false);
             } catch (ProviderCallInTransactionException e) {
                 throw e;
             } catch (RuntimeException e) {
+                providerCall(provider, e instanceof ProviderTimeoutException);
                 unverifiable += unverifiable(ref, e.getClass().getSimpleName());
                 continue;
             }
@@ -298,6 +324,33 @@ public class ReconciliationService {
         String detail = "unverifiable: " + why;
         if (!jdbc.queryForObject("select exists (select 1 from admin_audit_event where action = ? and target_id = ? and detail = ?)", Boolean.class, RECONCILED, ref, detail)) {
             audit.success(RECONCILED, null, AdminAuditService.SYSTEM, "PAYMENT", ref, detail);
+        }
+        return 1;
+    }
+
+    // ---- AGF SUB-R5-06: B2 pause and coverage gaps ----
+
+    private boolean paused(String provider) {
+        com.agafari.com.jobs.JobRunner r = runner.getIfAvailable();
+        return r != null && r.isPaused(provider);
+    }
+
+    /** A timeout or rate limit counts toward this provider's pause only; any other answer resets its count. */
+    private void providerCall(String provider, boolean timedOut) {
+        com.agafari.com.jobs.JobRunner r = runner.getIfAvailable();
+        if (r != null) r.recordProviderCall(provider, timedOut);
+    }
+
+    /**
+     * A listing that didn't cover its window: one audited, logged gap per provider, window and reason. It counts as
+     * unverifiable; it is never proof of missing money and never a complete run. Outages longer than the 3-day window need
+     * a separate reconciliation; nothing here claims history beyond it.
+     */
+    private int coverageGap(String provider, Instant since, String reason) {
+        log.warn("event=billing.reconcile_coverage_gap provider={} since={} reason={}", provider, since, reason);
+        String target = "listing:" + provider, detail = "coverage gap since=" + since + ": " + reason;
+        if (!jdbc.queryForObject("select exists (select 1 from admin_audit_event where action = ? and target_id = ? and detail = ?)", Boolean.class, RECONCILED, target, detail)) {
+            reconciled(target, detail);
         }
         return 1;
     }

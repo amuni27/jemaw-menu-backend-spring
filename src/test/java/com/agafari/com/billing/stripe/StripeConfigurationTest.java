@@ -115,8 +115,8 @@ class StripeConfigurationTest {
             PaymentProviderClient client = strategy.client();
             assertThat(client).isInstanceOf(StripeProviderClient.class);
             assertThat(((StripeProviderClient) client).sdkClientReady()).isTrue();
-            // realigned by SUB-R5-02 (I1): only the capabilities Stripe documents; refunds stay off until R5-05
-            assertThat(client.capabilities()).isEqualTo(new ProviderCapabilities(true, true, false, java.time.Duration.ofHours(24), false, true));
+            // realigned by SUB-R5-02 (I1): only the capabilities Stripe documents; SUB-R5-05 confirms refunds and refund lookup
+            assertThat(client.capabilities()).isEqualTo(new ProviderCapabilities(true, true, true, java.time.Duration.ofHours(24), true, true));
             assertThat(ctx.getBean(StripeCredentials.class).previousWebhookSecret()).isPresent();
         });
         enabledWith(env(RESTRICTED_TEST_KEY, WEBHOOK, null)).run(ctx -> {
@@ -127,8 +127,8 @@ class StripeConfigurationTest {
     }
 
     /**
-     * Realigned by SUB-R5-02: refunds (R5-05), listing (R5-06), renewal interpretation (R5-03) and schedules (R5-04) still
-     * refuse. With no Checkout URLs configured (PO D7), planning and session creation refuse before any network call.
+     * Realigned by SUB-R5-02: listing (R5-06), renewal interpretation (R5-03) and schedules (R5-04) still refuse. SUB-R5-05:
+     * refunds and refund lookup are implemented, and refuse a request that isn't a Stripe invoice before any network call. With no Checkout URLs configured (PO D7), planning and session creation refuse before any network call.
      */
     @Test
     void operationsOutsideR502RefuseAndCheckoutNeedsItsUrls() {
@@ -136,11 +136,13 @@ class StripeConfigurationTest {
             BillingStrategy strategy = ctx.getBean(BillingStrategy.class);
             PaymentProviderClient c = strategy.client();
             List<Runnable> calls = List.of(
-                    () -> c.submitRefund("pi", new Money(100, Currency.USD), "k", Map.of()), () -> c.findRefund("pi", "r"),
                     () -> c.listSince(Instant.now(), RecordType.PAYMENT), () -> strategy.interpret(null, null), () -> strategy.onScheduleChange(null));
             for (Runnable call : calls) {
                 assertThatThrownBy(call::run).isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("not authorized").hasMessageContaining("SUB-R5-0");
             }
+            assertThatThrownBy(() -> c.submitRefund("pi", new Money(100, Currency.USD), "refund:r", Map.of("refund_request_id", "r")))
+                    .isInstanceOf(com.agafari.com.billing.port.ProviderRejectedException.class);
+            assertThatThrownBy(() -> c.findRefund("pi", "r")).isInstanceOf(com.agafari.com.billing.port.ProviderRejectedException.class);
             assertThatThrownBy(() -> strategy.planCheckout(new com.agafari.com.billing.port.CheckoutRequest("b", "p"), new com.agafari.com.billing.port.CurrentState(null, null)))
                     .isInstanceOf(com.agafari.com.exception.CheckoutRefusedException.class).hasMessageContaining("isn't available");
             assertThatThrownBy(() -> c.createSession(new com.agafari.com.billing.port.ProviderSessionRequest("c", "b", new Money(100, Currency.USD), Instant.now().plusSeconds(7200),

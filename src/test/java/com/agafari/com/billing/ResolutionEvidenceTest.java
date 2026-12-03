@@ -43,6 +43,7 @@ class ResolutionEvidenceTest extends PaymentOutcomeTestBase {
     /** K-E (register §111): a non-Stripe payment's refund evidence: a structured method and reference. */
     private static final Map<String, String> BANK = Map.of("externalRefundMethod", "BANK_TRANSFER", "externalRefundReference", "BANK-REF-2026-0001");
 
+    @Autowired private com.agafari.com.billing.ResolutionObligations obligations;
     @Autowired private ExceptionService exceptions;
     @Autowired private RefundService refunds;
     @Autowired private DeadJobEscalation deadJobs;
@@ -129,11 +130,38 @@ class ResolutionEvidenceTest extends PaymentOutcomeTestBase {
     }
 
     @Test
-    void noResolutionWhileARefundIsInProgress() throws Exception {
-        String id = handedBackRefund("SUBMITTED");
-        assertThat(resolve(id, "FUNDS_HANDLED_EXTERNALLY", BANK).getStatus()).isEqualTo(409);
-        assertThat(resolve(id, "NO_ACTION_REQUIRED", Map.of("refundReason", "REFUNDED_BY_AGAFARI")).getStatus()).isEqualTo(409);
-        assertThat(status(id)).isEqualTo("OPEN");
+    void noResolutionWhileAgafarisOwnRefundIsStillInProgress() throws Exception {
+        // AGF SUB-R5-05 C-R505-1 (PO option a): a refund is in progress only while Agafari is still acting on it, that is,
+        // while an exception that owns it is AUTO_HANDLING. Another exception about the same payment then can't be resolved.
+        String handedBack = handedBackRefund("SUBMITTED");
+        String payment = jdbc.queryForObject("select payment_id from billing_exception where id = ?", String.class, handedBack);
+        String refund = jdbc.queryForObject("select refund_request_id from billing_exception where id = ?", String.class, handedBack);
+        String business = jdbc.queryForObject("select business_id from billing_exception where id = ?", String.class, handedBack);
+        jdbc.update("update billing_exception set status = 'AUTO_HANDLING' where id = ?", handedBack); // Agafari still acting
+        new TransactionTemplate(transactions).executeWithoutResult(s -> exceptions.create(business, PaymentOutcome.STATE_CHANGED, payment, null, null, null, ET_AMOUNT, "ETB",
+                Instant.now(), true, "OPEN", Map.of(), clock.now()));
+        String other = jdbc.queryForObject("select id from billing_exception where payment_id = ? and code = ?", String.class, payment, PaymentOutcome.STATE_CHANGED);
+
+        assertThat(resolve(other, "FUNDS_HANDLED_EXTERNALLY", BANK).getStatus()).isEqualTo(409);
+        assertThat(resolve(other, "NO_ACTION_REQUIRED", Map.of()).getStatus()).isEqualTo(409);
+        assertThat(status(other)).isEqualTo("OPEN");
+        assertThat(obligations.of(other).refundInProgress()).isTrue();
+        assertThat(refund).isNotNull();
+    }
+
+    @Test
+    void aRefundHandedBackToAnOperatorNoLongerBlocksItsResolution() throws Exception {
+        // AGF SUB-R5-05 C-R505-1 (PO option a): after a hand-back the automatic flow never acts again (R4-13 B4), so the
+        // operator verifies the outcome and resolves with the usual evidence; the refund record is kept as it is
+        for (String refundStatus : new String[] {"REQUESTED", "UNKNOWN", "SUBMITTED"}) {
+            String id = handedBackRefund(refundStatus);
+            String refund = jdbc.queryForObject("select refund_request_id from billing_exception where id = ?", String.class, id);
+            if ("UNKNOWN".equals(refundStatus)) jdbc.update("update refund_request set status = 'UNKNOWN' where id = ?", refund);
+            assertThat(obligations.of(id).refundInProgress()).as(refundStatus).isFalse();
+            assertThat(resolve(id, "NO_ACTION_REQUIRED", Map.of("refundReason", "REFUNDED_BY_AGAFARI")).getStatus()).as(refundStatus + ": a due refund still needs evidence").isEqualTo(400);
+            assertThat(resolve(id, "FUNDS_HANDLED_EXTERNALLY", BANK).getStatus()).as(refundStatus).isEqualTo(200);
+            assertThat(jdbc.queryForObject("select status from refund_request where id = ?", String.class, refund)).as(refundStatus + ": the record is kept").isEqualTo(refundStatus);
+        }
     }
 
     @Test

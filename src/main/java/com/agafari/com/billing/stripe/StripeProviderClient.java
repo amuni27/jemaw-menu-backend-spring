@@ -36,6 +36,7 @@ import com.stripe.model.Invoice;
 import com.stripe.model.InvoiceLineItem;
 import com.stripe.model.InvoicePayment;
 import com.stripe.model.PaymentIntent;
+import com.stripe.model.Refund;
 import com.stripe.model.Subscription;
 import com.stripe.model.SubscriptionItem;
 import com.stripe.model.checkout.Session;
@@ -44,6 +45,8 @@ import com.stripe.net.RequestOptions;
 import com.stripe.param.InvoiceListParams;
 import com.stripe.param.InvoiceRetrieveParams;
 import com.stripe.param.PaymentIntentRetrieveParams;
+import com.stripe.param.RefundCreateParams;
+import com.stripe.param.RefundListParams;
 import com.stripe.param.SubscriptionCancelParams;
 import com.stripe.param.checkout.SessionCreateParams;
 import com.stripe.param.checkout.SessionListParams;
@@ -63,7 +66,8 @@ import java.util.Optional;
  * <p>R5-02 implements Agafari-initiated initial checkout: session creation and expiry, webhook signatures, the re-fetch of a
  * first invoice (PO U1, D6) and the subscription re-fetch and immediate cancellation behind D4. R5-03 adds provider-initiated
  * renewals ({@code subscription_cycle} invoices, identified by their subscription) and the invoice and subscription state
- * re-fetches behind dunning and deletion. Refunds (R5-05) and listing (R5-06) still refuse; plan changes are R5-04.
+ * re-fetches behind dunning and deletion. R5-05 adds refund submission and lookup (never settlement). Listing (R5-06) still
+ * refuses; plan changes are R5-04.
  *
  * <p><b>Capabilities</b> (each from Stripe's API reference for API {@code 2026-10-28.endive}, recorded in the R5-02 report):
  * <ul>
@@ -72,7 +76,9 @@ import java.util.Optional;
  *   <li>{@code sessionExpire}: {@code POST /v1/checkout/sessions/{id}/expire};</li>
  *   <li>{@code cancelSubscription}: {@code DELETE /v1/subscriptions/{id}} cancels immediately ({@code invoice_now} and
  *   {@code prorate} false), idempotent by definition;</li>
- *   <li>{@code idempotentRefund}, {@code refundLookup}: <b>off</b> until R5-05.</li>
+ *   <li>{@code idempotentRefund} (R5-05): {@code POST /v1/refunds} takes an idempotency key, with the same 24 hour window;</li>
+ *   <li>{@code refundLookup} (R5-05): {@code GET /v1/refunds?payment_intent=…} lists a PaymentIntent's refunds, each with the
+ *   metadata it was created with.</li>
  * </ul>
  */
 public final class StripeProviderClient extends GuardedProviderClient {
@@ -84,7 +90,7 @@ public final class StripeProviderClient extends GuardedProviderClient {
     static final Duration MAX_SESSION_LIFETIME = Duration.ofHours(24);
     static final String META_CHECKOUT = PaymentMetadata.CHECKOUT_ID;
     static final String META_BUSINESS = PaymentMetadata.BUSINESS_ID;
-    private static final ProviderCapabilities CAPABILITIES = new ProviderCapabilities(true, true, false, Duration.ofHours(24), false, true);
+    private static final ProviderCapabilities CAPABILITIES = new ProviderCapabilities(true, true, true, Duration.ofHours(24), true, true);
 
     private final StripeClient stripe; // never exposed
     private final StripeCredentials credentials;
@@ -575,16 +581,118 @@ public final class StripeProviderClient extends GuardedProviderClient {
         };
     }
 
-    // ---- not in R5-02 ----
+    // ---- AGF SUB-R5-05: refund submission and lookup (PO R5-05-A: never settlement) ----
 
+    static final String META_REFUND_REQUEST = "refund_request_id";
+    private static final String REFUND_KEY_PREFIX = "refund:";
+
+    /**
+     * A full refund of the payment Agafari recorded by its invoice ({@code providerPaymentRef}), through the invoice's single
+     * PaymentIntent. Before anything is created, every mandatory fact is proven from Stripe's current objects: the request's
+     * own key and metadata; the account (gate 8); test mode; the original, paid invoice; one PaymentIntent and one captured,
+     * succeeded card charge for exactly {@code amount} in its currency (PO U1); and a refundable balance of the whole amount
+     * (nothing refunded, nothing disputed). A refund this request already made is returned as it is, so a same-key retry after
+     * a lost answer never creates a second one. Anything not proven is a definite refusal ({@link ProviderRejectedException}),
+     * which the core hands to an operator. An answer that isn't this request's refund is uncertain ({@link IllegalStateException}),
+     * never success.
+     */
     @Override
     protected RefundSubmission doSubmitRefund(String providerPaymentRef, Money amount, String idempotencyKey, Map<String, String> metadata) {
-        throw notAuthorized("refund submission", "SUB-R5-05");
+        String requestId = refundRequestOf(idempotencyKey, metadata);
+        if (amount == null || amount.minor() <= 0) throw new ProviderRejectedException("A refund needs a positive amount");
+        requireInvoiceRef(providerPaymentRef);
+        requireAccount(); // AGF gate 8: after the local checks, before the first Stripe call
+        Invoice invoice = refundableInvoice(providerPaymentRef);
+        String paymentIntentRef = paymentIntentOf(invoice);
+        if (paymentIntentRef == null) throw new ProviderRejectedException("The invoice doesn't have exactly one paid PaymentIntent; no refund is created");
+        Optional<Refund> mine = ourRefund(paymentIntentRef, requestId);
+        if (mine.isPresent()) return submitted(mine.get(), paymentIntentRef, requestId, amount); // made by an earlier attempt of this request
+        ChargeCheck charged = chargeCheck(invoice, amount);
+        if (charged.problem() != null) throw new ProviderRejectedException("The payment can't be refunded automatically: " + charged.problem());
+        if (!paymentIntentRef.equals(charged.paymentIntentRef())) throw new ProviderRejectedException("The invoice's PaymentIntent changed; no refund is created");
+        Charge charge = call("payment intent lookup", () -> stripe.v1().paymentIntents().retrieve(paymentIntentRef,
+                PaymentIntentRetrieveParams.builder().addExpand("latest_charge").build(), RequestOptions.getDefault())).getLatestChargeObject();
+        if (charge == null || !zero(charge.getAmountRefunded()) || Boolean.TRUE.equals(charge.getRefunded()) || Boolean.TRUE.equals(charge.getDisputed())) {
+            throw new ProviderRejectedException("The charge has no refundable balance of the whole amount (already refunded, partly refunded or disputed)");
+        }
+        RefundCreateParams params = RefundCreateParams.builder().setPaymentIntent(paymentIntentRef).setAmount(amount.minor()).putMetadata(META_REFUND_REQUEST, requestId).build();
+        Refund created = call("refund creation", () -> stripe.v1().refunds().create(params, idempotent(idempotencyKey)));
+        return submitted(created, paymentIntentRef, requestId, amount);
     }
 
+    /**
+     * Presence only (BD-22): this request's refund of the invoice's PaymentIntent, found by its {@code refund_request_id}.
+     * Empty only when Stripe's complete list has none of ours; anything that can't be read completely and unambiguously is
+     * uncertain ({@link IllegalStateException}), never empty, so the core never mistakes it for "no refund".
+     */
     @Override
     protected Optional<ProviderRefund> doFindRefund(String providerPaymentRef, String refundRequestId) {
-        throw notAuthorized("refund lookup", "SUB-R5-05");
+        if (refundRequestId == null || refundRequestId.isBlank()) throw new ProviderRejectedException("A refund lookup needs the refund request");
+        requireInvoiceRef(providerPaymentRef);
+        requireAccount(); // AGF gate 8: after the local checks, before the first Stripe call
+        Invoice invoice = refundableInvoice(providerPaymentRef);
+        String paymentIntentRef = paymentIntentOf(invoice);
+        if (paymentIntentRef == null) throw new IllegalStateException("The invoice doesn't have exactly one paid PaymentIntent; the refund lookup is inconclusive");
+        return ourRefund(paymentIntentRef, refundRequestId).map(r -> {
+            if ("failed".equals(r.getStatus()) || "canceled".equals(r.getStatus())) {
+                throw new IllegalStateException("Stripe reports this request's refund " + r.getId() + " as " + r.getStatus() + "; it isn't recorded as present");
+            }
+            return new ProviderRefund(r.getId());
+        });
+    }
+
+    /** The request id the core's key ({@code refund:<id>}) and metadata (exactly {@code refund_request_id}) both carry. */
+    private static String refundRequestOf(String idempotencyKey, Map<String, String> metadata) {
+        String requestId = metadata == null || metadata.size() != 1 ? null : metadata.get(META_REFUND_REQUEST);
+        if (requestId == null || requestId.isBlank() || !(REFUND_KEY_PREFIX + requestId).equals(idempotencyKey)) {
+            throw new ProviderRejectedException("A refund needs its own key refund:<id> and only the refund_request_id metadata");
+        }
+        return requestId;
+    }
+
+    /** The original invoice as Stripe holds it now: this one, test mode, paid. */
+    private static void requireInvoiceRef(String invoiceRef) {
+        if (invoiceRef == null || !invoiceRef.startsWith("in_")) throw new ProviderRejectedException("A Stripe payment is refunded by its invoice");
+    }
+
+    private Invoice refundableInvoice(String invoiceRef) {
+        Invoice inv = call("invoice lookup", () -> stripe.v1().invoices().retrieve(invoiceRef,
+                InvoiceRetrieveParams.builder().addExpand("payments").addExpand("amount_paid_off_stripe").build(), RequestOptions.getDefault()));
+        if (Boolean.TRUE.equals(inv.getLivemode())) throw new ProviderRejectedException("A live-mode invoice is refused while the R5 gates are open");
+        if (!invoiceRef.equals(inv.getId())) throw new ProviderRejectedException("Stripe returned another invoice");
+        if (!"paid".equals(inv.getStatus())) throw new ProviderRejectedException("The invoice isn't paid");
+        return inv;
+    }
+
+    /** The PaymentIntent of the invoice's only paid payment record, or null when there isn't exactly one (never a guess). */
+    private static String paymentIntentOf(Invoice inv) {
+        List<InvoicePayment> payments = inv.getPayments() == null ? List.of() : inv.getPayments().getData();
+        if (inv.getPayments() != null && Boolean.TRUE.equals(inv.getPayments().getHasMore())) return null;
+        List<InvoicePayment> paid = payments.stream().filter(p -> "paid".equals(p.getStatus())).toList();
+        if (paid.size() != 1 || paid.get(0).getPayment() == null || !"payment_intent".equals(paid.get(0).getPayment().getType())) return null;
+        return paid.get(0).getPayment().getPaymentIntent();
+    }
+
+    /** This request's refund among the PaymentIntent's refunds: at most one, from a complete list, or uncertain. */
+    private Optional<Refund> ourRefund(String paymentIntentRef, String requestId) {
+        var page = call("refund lookup", () -> stripe.v1().refunds().list(RefundListParams.builder().setPaymentIntent(paymentIntentRef).setLimit(100L).build()));
+        if (Boolean.TRUE.equals(page.getHasMore())) throw new IllegalStateException("The PaymentIntent has more refunds than one page; the refund lookup is inconclusive");
+        List<Refund> ours = page.getData().stream().filter(r -> r.getMetadata() != null && requestId.equals(r.getMetadata().get(META_REFUND_REQUEST))).toList();
+        if (ours.size() > 1) throw new IllegalStateException("Stripe holds " + ours.size() + " refunds for one refund request; the outcome is uncertain");
+        return ours.stream().findFirst();
+    }
+
+    /** Stripe's answer must be this request's refund of this PaymentIntent for the whole amount; a failed one is definite. */
+    private static RefundSubmission submitted(Refund r, String paymentIntentRef, String requestId, Money amount) {
+        if (r == null || r.getId() == null || !(r.getId().startsWith("re_") || r.getId().startsWith("pyr_")) || !paymentIntentRef.equals(r.getPaymentIntent())
+                || r.getMetadata() == null || !requestId.equals(r.getMetadata().get(META_REFUND_REQUEST)) || !Objects.equals(r.getAmount(), amount.minor())
+                || !amount.currency().name().equalsIgnoreCase(String.valueOf(r.getCurrency()))) {
+            throw new IllegalStateException("Stripe's answer isn't this request's refund of the whole amount; the outcome is uncertain");
+        }
+        if ("failed".equals(r.getStatus()) || "canceled".equals(r.getStatus())) {
+            throw new ProviderRejectedException("Stripe reports the refund " + r.getId() + " as " + r.getStatus());
+        }
+        return new RefundSubmission(r.getId()); // SUBMITTED: never success, never settled (PO R5-05-A)
     }
 
     @Override

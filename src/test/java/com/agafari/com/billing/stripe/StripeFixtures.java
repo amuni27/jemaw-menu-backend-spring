@@ -45,6 +45,10 @@ public final class StripeFixtures {
         public final Map<String, Object> invoice, paymentIntent, subscription, session;
         public final List<Map<String, Object>> openInvoices = new ArrayList<>();
         public final List<Map<String, Object>> extraSessions = new ArrayList<>();
+        /** AGF SUB-R5-05: the refunds Stripe holds for this payment's PaymentIntent (synthetic), in creation order. */
+        public final List<Map<String, Object>> refunds = new ArrayList<>();
+        /** AGF SUB-R5-05: idempotency key → the refund {@code POST /v1/refunds} created with it (Stripe replays it for the same key). */
+        public final Map<String, Map<String, Object>> refundsByKey = new LinkedHashMap<>();
 
         public Paid(String checkoutId, String businessId, String sessionRef, String priceRef, long amount, Instant periodStart, Instant paidAt) {
             this.checkoutId = checkoutId;
@@ -117,6 +121,8 @@ public final class StripeFixtures {
             charge.put("paid", true);
             charge.put("captured", true);
             charge.put("refunded", false);
+            charge.put("amount_refunded", 0); // AGF SUB-R5-05
+            charge.put("disputed", false); // AGF SUB-R5-05
             charge.put("amount", amount);
             charge.put("currency", "usd");
             charge.put("livemode", false);
@@ -201,6 +207,29 @@ public final class StripeFixtures {
             return (Map<String, Object>) ((Map<String, Object>) item().get("price")).get("recurring");
         }
 
+        /** AGF SUB-R5-05: a refund of this payment as Stripe describes it (synthetic), with Agafari's {@code refund_request_id}. */
+        public Map<String, Object> refund(String refundRequestId, long amountMinor, String status) {
+            Map<String, Object> m = new LinkedHashMap<>();
+            m.put("id", id("re"));
+            m.put("object", "refund");
+            m.put("amount", amountMinor);
+            m.put("currency", "usd");
+            m.put("payment_intent", paymentIntentRef);
+            m.put("charge", chargeRef);
+            m.put("status", status);
+            m.put("created", Instant.now().getEpochSecond());
+            m.put("metadata", refundRequestId == null ? new LinkedHashMap<>() : new LinkedHashMap<>(Map.of("refund_request_id", refundRequestId)));
+            return m;
+        }
+
+        /** AGF SUB-R5-05: records {@code refund} at Stripe and marks the charge refunded by its amount, as Stripe would. */
+        public void refunded(Map<String, Object> refund) {
+            refunds.add(refund);
+            long total = refunds.stream().mapToLong(r -> ((Number) r.get("amount")).longValue()).sum();
+            charge().put("amount_refunded", total);
+            charge().put("refunded", total >= amount);
+        }
+
         public String checkoutCompletedEvent() {
             return event("checkout.session.completed", session);
         }
@@ -279,5 +308,29 @@ public final class StripeFixtures {
             return StripeStub.ok(json(list(found)));
         });
         stub.on("GET", "/v1/invoices", c -> StripeStub.ok(json(list(p.customerRef.equals(String.valueOf(c.params().get("customer"))) ? p.openInvoices : List.of()))));
+        registerRefunds(stub, p);
+    }
+
+    /**
+     * AGF SUB-R5-05 (SYNTHETIC, not authentic Stripe behaviour captured from test mode): {@code POST /v1/refunds} creates a
+     * succeeded refund of the PaymentIntent, replaying the same refund for a repeated idempotency key as Stripe documents;
+     * {@code GET /v1/refunds} lists the PaymentIntent's refunds.
+     */
+    @SuppressWarnings("unchecked")
+    public static void registerRefunds(StripeStub stub, Paid p) {
+        stub.on("POST", "/v1/refunds", c -> {
+            synchronized (p) {
+                Map<String, Object> replay = p.refundsByKey.get(c.idempotencyKey());
+                if (replay != null) return StripeStub.ok(json(replay));
+                if (!p.paymentIntentRef.equals(String.valueOf(c.params().get("payment_intent")))) return StripeStub.error(400, "invalid_request_error", "resource_missing");
+                Map<String, Object> meta = c.params().get("metadata") instanceof Map<?, ?> m ? (Map<String, Object>) m : Map.of();
+                Object requestId = meta.get("refund_request_id");
+                Map<String, Object> refund = p.refund(requestId == null ? null : requestId.toString(), Long.parseLong(String.valueOf(c.params().get("amount"))), "succeeded");
+                p.refundsByKey.put(c.idempotencyKey(), refund);
+                p.refunded(refund);
+                return StripeStub.ok(json(refund));
+            }
+        });
+        stub.on("GET", "/v1/refunds", c -> StripeStub.ok(json(list(p.paymentIntentRef.equals(String.valueOf(c.params().get("payment_intent"))) ? new ArrayList<>(p.refunds) : List.of()))));
     }
 }

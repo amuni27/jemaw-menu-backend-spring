@@ -90,7 +90,8 @@ class StripeProviderClientTest {
 
     @Test
     void capabilitiesAreOnlyTheDocumentedOnes() {
-        assertThat(client.capabilities()).isEqualTo(new ProviderCapabilities(true, true, false, Duration.ofHours(24), false, true));
+        // AGF SUB-R5-05: refunds and refund lookup are now confirmed (StripeRefundContractTest)
+        assertThat(client.capabilities()).isEqualTo(new ProviderCapabilities(true, true, true, Duration.ofHours(24), true, true));
         assertThat(StripeProviderClient.apiVersion()).isEqualTo("2026-10-28.endive");
     }
 
@@ -391,9 +392,7 @@ class StripeProviderClientTest {
     }
 
     @Test
-    void refundsAndListingStillRefuse() {
-        assertThatThrownBy(() -> client.submitRefund("in_x", new Money(1, Currency.USD), "k", Map.of())).isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("SUB-R5-05");
-        assertThatThrownBy(() -> client.findRefund("in_x", "r")).isInstanceOf(UnsupportedOperationException.class).hasMessageContaining("SUB-R5-05");
+    void listingStillRefuses() {
         assertThatThrownBy(() -> client.listSince(Instant.now(), com.agafari.com.billing.port.RecordType.PAYMENT)).isInstanceOf(UnsupportedOperationException.class)
                 .hasMessageContaining("SUB-R5-06");
     }

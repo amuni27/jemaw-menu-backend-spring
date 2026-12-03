@@ -41,7 +41,6 @@ public class ResolutionObligations {
     /** P-R4 (register §64, N1 §69): verified renewal charges held for manual review. */
     static final Set<String> P_R4_HOLDS = Set.of(RenewalOutcome.CUSTOMER_MISMATCH, RenewalOutcome.EVIDENCE_NOT_QUALIFYING, RenewalOutcome.AMOUNT_MISMATCH,
             RenewalOutcome.PERIOD_MISMATCH, RenewalOutcome.ROW_ENDED);
-    static final Set<String> REFUND_IN_PROGRESS = Set.of("REQUESTED", "SUBMITTING", "SUBMITTED", "UNKNOWN");
     static final String REFUND_HANDED_BACK = "BILLING_EXCEPTION_REFUND_HANDED_BACK";
     static final Set<String> HISTORICAL_HAND_BACKS = Set.of(ExceptionService.HANDED_BACK, ExceptionService.PROVIDER_SUBSCRIPTION_HANDED_BACK);
     public static final String VERIFICATION_NOTE = "These checks confirm the reference's format and, when Agafari knows it, the expected subscription. They do not prove "
@@ -124,9 +123,13 @@ public class ResolutionObligations {
         else if (P_R4_HOLDS.contains(code)) { refund = Refund.HOLD; source = "P_R4_HOLD"; }
         else if (refundId != null) { refund = Refund.DUE; source = "REFUND_HANDED_BACK"; }
 
-        boolean inProgress = refundId != null && REFUND_IN_PROGRESS.contains(refundStatus(refundId))
-                || paymentId != null && jdbc.queryForObject("select exists (select 1 from refund_request where payment_id = ? and status in ('REQUESTED', 'SUBMITTING', 'SUBMITTED', 'UNKNOWN'))",
-                Boolean.class, paymentId);
+        // AGF SUB-R5-05 C-R505-1 (PO option a): a refund is in progress only while Agafari is still acting on it, that is, while
+        // an exception that owns it is AUTO_HANDLING. Once handed to an operator the automatic flow never acts again (R4-13 B4),
+        // so the operator verifies the outcome and resolves with the usual evidence; the refund record is kept as it is.
+        boolean inProgress = (refundId != null || paymentId != null) && jdbc.queryForObject("""
+                select exists (select 1 from refund_request r where (r.id = ? or r.payment_id = ?) and r.status in ('REQUESTED', 'SUBMITTING', 'SUBMITTED', 'UNKNOWN')
+                               and exists (select 1 from billing_exception b where b.refund_request_id = r.id and b.status = 'AUTO_HANDLING'))""",
+                Boolean.class, refundId, paymentId);
         boolean refunded = refundId != null && "SUCCEEDED".equals(refundStatus(refundId))
                 || paymentId != null && jdbc.queryForObject("select exists (select 1 from refund_request where payment_id = ? and status = 'SUCCEEDED')", Boolean.class, paymentId);
 

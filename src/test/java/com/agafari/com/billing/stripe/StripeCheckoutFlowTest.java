@@ -5,11 +5,13 @@ import com.agafari.com.billing.Market;
 import com.agafari.com.billing.PaymentOutcome;
 import com.agafari.com.billing.PaymentOutcomeService;
 import com.agafari.com.billing.ProviderSubscriptionCancelHandler;
+import com.agafari.com.billing.RefundService;
 import com.agafari.com.billing.stripe.StripeFixtures.Paid;
 import com.agafari.com.billing.webhook.WebhookController;
 import com.agafari.com.jobs.ProviderCallInTransactionException;
 import com.agafari.com.jobs.TransientJobException;
 import com.agafari.com.jpa.entity.User;
+import com.agafari.com.service.MonetizationClock;
 import com.agafari.com.service.MonetizationLocks;
 import com.agafari.com.subscription.Actor;
 import com.agafari.com.subscription.SubscriptionLifecycle;
@@ -70,6 +72,8 @@ class StripeCheckoutFlowTest extends AbstractIntegrationTest {
     @Autowired private MonetizationLocks locks;
     @Autowired private PlatformTransactionManager transactions;
     @Autowired private ObjectMapper mapper;
+    @Autowired private RefundService refunds;
+    @Autowired private MonetizationClock clock;
 
     private User admin;
     private String priceId;
@@ -96,6 +100,7 @@ class StripeCheckoutFlowTest extends AbstractIntegrationTest {
         checkouts.setBillingEnabled(Market.US, false);
         outcomes.setBillingEnabled(Market.US, false);
         webhooks.setBillingEnabled(Market.US, false);
+        clock.reset();
     }
 
     // ---- helpers ----
@@ -384,7 +389,8 @@ class StripeCheckoutFlowTest extends AbstractIntegrationTest {
         Tenant t = usTenant("r502-row4");
         Paid p = paidAfterCancel(t);
         Map<String, Object> ex = exceptionOf(t);
-        assertThat(ex).as("Stripe refunds aren't confirmed yet (R5-05): a manual-refund review").containsEntry("code", PaymentOutcome.REFUND_REQUIRED_MANUAL).containsEntry("status", "OPEN");
+        // AGF SUB-R5-05: Stripe refunds are now confirmed, so row 4 is an automatic refund (R-1) alongside the cancellation (U2)
+        assertThat(ex).containsEntry("code", PaymentOutcome.PAID_AFTER_CANCEL).containsEntry("status", "AUTO_HANDLING");
         String pay = paymentId(p);
         assertThat(cancelJobs(pay)).as("enqueued with the decision").isEqualTo(1);
         assertThat(jdbc.queryForObject("select (select xmin::text from billing_exception where payment_id = ?) = (select xmin::text from job where type = ? and key = ?)",
@@ -399,8 +405,8 @@ class StripeCheckoutFlowTest extends AbstractIntegrationTest {
 
         assertThat(stub.calls("DELETE", "/v1/subscriptions/" + p.subscriptionRef)).hasSize(1).allSatisfy(c -> assertThat(c.params()).containsEntry("invoice_now", false).containsEntry("prorate", false));
         assertThat(audits("PROVIDER_SUBSCRIPTION_CANCELLED", p.subscriptionRef)).isEqualTo(1);
-        assertThat(exceptionOf(t)).as("code, status and facts unchanged").containsEntry("code", ex.get("code")).containsEntry("status", "OPEN").containsEntry("facts", ex.get("facts"));
-        assertThat(count("select count(*) from refund_request")).as("no refund outside the matrix").isZero();
+        assertThat(exceptionOf(t)).as("code, status and facts unchanged").containsEntry("code", ex.get("code")).containsEntry("status", "AUTO_HANDLING").containsEntry("facts", ex.get("facts"));
+        assertThat(count("select count(*) from refund_request where payment_id = ?", pay)).as("only the matrix's own refund").isEqualTo(1);
 
         cancelHandler.handle(new ProviderSubscriptionCancelHandler.Payload(pay)); // a duplicate or stale run
         assertThat(stub.calls("DELETE", "/v1/subscriptions/" + p.subscriptionRef)).as("re-fetched: no second cancellation").hasSize(1);
@@ -604,4 +610,136 @@ class StripeCheckoutFlowTest extends AbstractIntegrationTest {
         assertThat(oversize).isEqualTo(413);
         assertThat(count("select count(*) from provider_event where provider = 'STRIPE'")).isZero();
     }
+
+    // ---- AGF SUB-R5-05: automatic Stripe refunds through the R4-13 core (submission and lookup only; never settlement) ----
+
+    private String refundOf(String paymentId) {
+        return jdbc.queryForObject("select id from refund_request where payment_id = ?", String.class, paymentId);
+    }
+
+    private Map<String, Object> refundRow(String refundId) {
+        return jdbc.queryForMap("select status, idempotency_key, provider_refund_ref from refund_request where id = ?", refundId);
+    }
+
+    private void assertNeverSettled(String paymentId, String refundId) {
+        assertThat(count("select count(*) from payment where kind = 'REFUND'")).as("PO R5-05-A: no ledger REFUND").isZero();
+        assertThat(refundRow(refundId).get("status")).as("never SUCCEEDED here").isNotEqualTo("SUCCEEDED");
+        assertThat(count("select count(*) from billing_exception where payment_id = ? and resolution = 'REFUNDED_AUTOMATICALLY'", paymentId)).isZero();
+    }
+
+    @Test
+    void r505AnAutomaticRefundIsSubmittedToStripeWithItsKeyAndStopsAtSubmitted() throws Exception {
+        Tenant t = usTenant("r505-submit");
+        Paid p = paidAfterCancel(t);
+        String pay = paymentId(p), refund = refundOf(pay);
+        assertThat(refundRow(refund)).containsEntry("status", "REQUESTED");
+
+        assertThat(refunds.execute(refund)).isEqualTo(RefundService.Outcome.SUBMITTED);
+
+        assertThat(stub.calls("POST", "/v1/refunds")).singleElement().satisfies(c -> {
+            assertThat(c.idempotencyKey()).isEqualTo("refund:" + refund);
+            assertThat(c.params()).containsEntry("payment_intent", p.paymentIntentRef).containsEntry("amount", AMOUNT).containsEntry("metadata", Map.of("refund_request_id", refund));
+        });
+        assertThat(refundRow(refund)).containsEntry("status", "SUBMITTED").containsEntry("idempotency_key", "refund:" + refund).containsEntry("provider_refund_ref", p.refunds.get(0).get("id"));
+        assertThat(audits("BILLING_REFUND_SUBMITTED", refund)).isEqualTo(1);
+        assertThat(exceptionOf(t)).as("still Agafari's to finish: settlement is a later story").containsEntry("status", "AUTO_HANDLING");
+        assertNeverSettled(pay, refund);
+
+        assertThat(refunds.execute(refund)).as("a duplicate run does nothing").isEqualTo(RefundService.Outcome.NOTHING_TO_DO);
+        assertThat(stub.calls("POST", "/v1/refunds")).hasSize(1);
+    }
+
+    @Test
+    void r505Mt04ATimeoutIsRetriedOnlyWithTheSameKeyInsideTheWindowAndYieldsTheSameRefund() throws Exception {
+        Tenant t = usTenant("r505-mt04");
+        Paid p = paidAfterCancel(t);
+        String pay = paymentId(p), refund = refundOf(pay);
+        stub.on("POST", "/v1/refunds", c -> {
+            p.refundsByKey.computeIfAbsent(c.idempotencyKey(), k -> {
+                Map<String, Object> r = p.refund(refund, AMOUNT, "pending");
+                p.refunded(r);
+                return r;
+            });
+            return StripeStub.timeout(); // Stripe acted; the answer was lost
+        });
+
+        assertThatThrownBy(() -> refunds.execute(refund)).isInstanceOf(TransientJobException.class);
+        assertThat(refundRow(refund)).containsEntry("status", "UNKNOWN");
+
+        assertThat(refunds.execute(refund)).as("inside the window: the same key").isEqualTo(RefundService.Outcome.SUBMITTED);
+        assertThat(refundRow(refund)).containsEntry("status", "SUBMITTED").containsEntry("provider_refund_ref", p.refunds.get(0).get("id"));
+        assertThat(p.refunds).as("one refund at Stripe").hasSize(1);
+        assertThat(stub.calls("POST", "/v1/refunds")).as("our refund was found: nothing resubmitted").hasSize(1)
+                .allSatisfy(c -> assertThat(c.idempotencyKey()).isEqualTo("refund:" + refund));
+        assertNeverSettled(pay, refund);
+    }
+
+    @Test
+    void r505Nc20Nc25AfterTheWindowAnEmptyLookupIsNeverFollowedByASubmission() throws Exception {
+        Tenant t = usTenant("r505-window");
+        Paid p = paidAfterCancel(t);
+        String pay = paymentId(p), refund = refundOf(pay);
+        stub.on("POST", "/v1/refunds", c -> StripeStub.timeout()); // nothing created; the outcome is unknown to Agafari
+        assertThatThrownBy(() -> refunds.execute(refund)).isInstanceOf(TransientJobException.class);
+        assertThat(refundRow(refund)).containsEntry("status", "UNKNOWN");
+
+        clock.setOffset(java.time.Duration.ofHours(25)); // past Stripe's 24 h idempotency window
+        assertThat(refunds.execute(refund)).isEqualTo(RefundService.Outcome.HANDED_BACK);
+
+        assertThat(stub.calls("POST", "/v1/refunds")).as("NC-25: no retry after the window; NC-20: no submission after an empty lookup").hasSize(1);
+        assertThat(stub.calls("GET", "/v1/refunds")).as("a presence-only lookup").isNotEmpty();
+        assertThat(refundRow(refund)).containsEntry("status", "UNKNOWN");
+        assertThat(exceptionOf(t)).containsEntry("status", "OPEN");
+        assertNeverSettled(pay, refund);
+
+        // C-R505-1 (PO option a): the operator verifies in Stripe and can resolve with the Stripe refund id; nothing is resubmitted
+        Map<String, Object> ex = exceptionOf(t);
+        int resolved = mockMvc.perform(post("/api/admin/billing/exceptions/{id}/resolve", ex.get("id")).header("Authorization", data.adminBearer(admin))
+                .contentType(MediaType.APPLICATION_JSON).content("{\"rowVersion\":" + ex.get("row_version") + ",\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded in Stripe after checking\","
+                        + "\"stripeRefundRef\":\"re_SyntheticOperator0001\"}")).andReturn().getResponse().getStatus();
+        assertThat(resolved).isEqualTo(200);
+        assertThat(exceptionOf(t)).containsEntry("status", "RESOLVED");
+        assertThat(refundRow(refund)).as("the uncertain refund's record is kept").containsEntry("status", "UNKNOWN");
+        assertThat(refunds.execute(refund)).isEqualTo(RefundService.Outcome.NOTHING_TO_DO);
+        assertThat(stub.calls("POST", "/v1/refunds")).hasSize(1);
+    }
+
+    @Test
+    void r505AfterTheWindowARefundFoundByLookupIsRecordedWithoutResubmitting() throws Exception {
+        Tenant t = usTenant("r505-found");
+        Paid p = paidAfterCancel(t);
+        String pay = paymentId(p), refund = refundOf(pay);
+        stub.on("POST", "/v1/refunds", c -> {
+            p.refundsByKey.computeIfAbsent(c.idempotencyKey(), k -> {
+                Map<String, Object> r = p.refund(refund, AMOUNT, "pending");
+                p.refunded(r);
+                return r;
+            });
+            return StripeStub.timeout();
+        });
+        assertThatThrownBy(() -> refunds.execute(refund)).isInstanceOf(TransientJobException.class);
+        clock.setOffset(java.time.Duration.ofHours(25));
+
+        assertThat(refunds.execute(refund)).isEqualTo(RefundService.Outcome.SUBMITTED);
+        assertThat(refundRow(refund)).containsEntry("status", "SUBMITTED").containsEntry("provider_refund_ref", p.refunds.get(0).get("id"));
+        assertThat(stub.calls("POST", "/v1/refunds")).hasSize(1);
+        assertNeverSettled(pay, refund);
+    }
+
+    @Test
+    void r505AnUnprovenRefundFactFailsDefinitelyAndHandsTheExceptionToAnOperator() throws Exception {
+        Tenant t = usTenant("r505-unproven");
+        Paid p = paidAfterCancel(t);
+        String pay = paymentId(p), refund = refundOf(pay);
+        p.charge().put("disputed", true);
+
+        assertThat(refunds.execute(refund)).isEqualTo(RefundService.Outcome.FAILED_DEFINITE);
+
+        assertThat(stub.calls("POST", "/v1/refunds")).as("no refund is created").isEmpty();
+        assertThat(refundRow(refund)).containsEntry("status", "FAILED_DEFINITE");
+        assertThat(exceptionOf(t)).containsEntry("status", "OPEN");
+        assertThat(count("select count(*) from admin_audit_event where action = 'BILLING_EXCEPTION_HANDED_BACK' and detail like ?", "reason=REFUND_REJECTED%")).isEqualTo(1);
+        assertNeverSettled(pay, refund);
+    }
+
 }

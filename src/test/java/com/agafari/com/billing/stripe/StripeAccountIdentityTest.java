@@ -164,7 +164,11 @@ class StripeAccountIdentityTest {
             assertThat(guard).as(method.lines().filter(l -> l.contains("protected ")).findFirst().orElse("?")).isPositive().isLessThan(firstCall);
             checked++;
         }
-        assertThat(checked).as("all eight Stripe operations").isEqualTo(8);
+        assertThat(checked).as("every operation that calls Stripe directly").isEqualTo(9);
+        // AGF SUB-R5-05: the refund lookup reaches Stripe only through helpers; its account check comes first too
+        String lookup = source.substring(source.indexOf("protected Optional<ProviderRefund> doFindRefund"));
+        lookup = lookup.substring(0, lookup.indexOf("\n    }\n"));
+        assertThat(lookup.indexOf("requireAccount();")).isPositive().isLessThan(lookup.indexOf("refundableInvoice("));
     }
 
     private static int idx(String s, String what) {

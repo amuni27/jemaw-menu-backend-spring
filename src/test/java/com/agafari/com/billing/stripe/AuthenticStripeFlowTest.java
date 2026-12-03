@@ -290,11 +290,12 @@ class AuthenticStripeFlowTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void f4_row4EnqueuesTheJobWhichCancelsTheAuthenticSubscriptionOnceWithNoRefund() throws Exception {
+    void f4_row4EnqueuesTheJobWhichCancelsTheAuthenticSubscriptionOnceAndRequestsTheAutomaticRefund() throws Exception {
         Tenant t = usTenant("q6-f4-cancel");
         String pay = paidAfterCancel(t);
         Map<String, Object> ex = exceptionOf(t);
-        assertThat(ex).containsEntry("code", PaymentOutcome.REFUND_REQUIRED_MANUAL).containsEntry("status", "OPEN");
+        // AGF SUB-R5-05: Stripe refunds are now confirmed, so row 4 also requests the automatic refund (R-1); the job isn't run here
+        assertThat(ex).containsEntry("code", PaymentOutcome.PAID_AFTER_CANCEL).containsEntry("status", "AUTO_HANDLING");
         assertThat(ex.get("facts").toString()).contains("\"row\": 4");
         assertThat(count("select count(*) from job where type = ? and key = ?", ProviderSubscriptionCancelHandler.TYPE, "payment:" + pay)).isEqualTo(1);
         String sub = rk.id(str("a_subscription", "id"));
@@ -311,8 +312,9 @@ class AuthenticStripeFlowTest extends AbstractIntegrationTest {
         assertThat(stub.calls("DELETE", "/v1/subscriptions/" + sub)).hasSize(1)
                 .allSatisfy(c -> assertThat(c.params()).containsEntry("invoice_now", false).containsEntry("prorate", false));
         assertThat(count("select count(*) from admin_audit_event where action = 'PROVIDER_SUBSCRIPTION_CANCELLED' and target_id = ?", sub)).isEqualTo(1);
-        assertThat(exceptionOf(t)).as("code, status and facts unchanged").containsEntry("code", ex.get("code")).containsEntry("status", "OPEN").containsEntry("facts", ex.get("facts"));
-        assertThat(count("select count(*) from refund_request")).as("no refund outside the matrix").isZero();
+        assertThat(exceptionOf(t)).as("code, status and facts unchanged").containsEntry("code", ex.get("code")).containsEntry("status", "AUTO_HANDLING").containsEntry("facts", ex.get("facts"));
+        assertThat(count("select count(*) from refund_request where payment_id = ? and status = 'REQUESTED'", pay)).as("only the matrix's own refund, not yet submitted").isEqualTo(1);
+        assertThat(count("select count(*) from refund_request")).as("no refund outside the matrix").isEqualTo(1);
 
         cancelHandler.handle(new ProviderSubscriptionCancelHandler.Payload(pay)); // a duplicate run re-fetches the authentic canceled state
         assertThat(stub.calls("DELETE", "/v1/subscriptions/" + sub)).as("no second cancellation").hasSize(1);

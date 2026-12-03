@@ -118,12 +118,14 @@ class UnsupportedWebhookEventsTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void theStripeAdapterHandlesExactlyTheFiveTypesAgafariProcesses() {
+    void theStripeAdapterHandlesExactlyTheEightTypesAgafariProcesses() {
         var verifier = stripe.signatureVerifier();
-        for (String handled : List.of("checkout.session.completed", "invoice.paid", "invoice.payment_failed", "customer.subscription.updated", "customer.subscription.deleted")) {
+        for (String handled : List.of("checkout.session.completed", "invoice.paid", "invoice.payment_failed", "customer.subscription.updated", "customer.subscription.deleted",
+                "refund.created", "refund.updated", "refund.failed")) { // AGF SUB-R5-07 (S-C): the three refund events
             assertThat(verifier.handlesEventType(handled)).as(handled).isTrue();
         }
-        for (String other : List.of("customer.subscription.created", "checkout.session.expired", "invoice.created", "payment_intent.succeeded", "CHECKOUT.SESSION.COMPLETED", "", "invoice.paid ")) {
+        for (String other : List.of("customer.subscription.created", "checkout.session.expired", "invoice.created", "payment_intent.succeeded", "CHECKOUT.SESSION.COMPLETED", "", "invoice.paid ",
+                "charge.refunded", "charge.refund.updated", "refund.created ")) {
             assertThat(verifier.handlesEventType(other)).as("'" + other + "'").isFalse();
         }
     }

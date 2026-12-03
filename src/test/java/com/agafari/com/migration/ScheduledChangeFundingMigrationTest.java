@@ -207,8 +207,9 @@ class ScheduledChangeFundingMigrationTest extends AbstractIntegrationTest {
             case "refund-not-charge" -> {
                 String[] ok = funding(co);
                 String refund = id();
-                jdbc.update("insert into payment (id, business_id, invoice_id, checkout_session_id, provider, provider_payment_ref, amount_minor, currency, kind, status, occurred_at, verified_at, verification) "
-                        + "values (?, ?, ?, ?, 'P1', ?, 1500, 'ETB', 'REFUND', 'SUCCEEDED', now(), now(), 'MANUAL')", refund, owner.businessId(), ok[0], co, id());
+                // AGF SUB-R5-07 (V23.8): a REFUND row names the verified charge it refunds
+                jdbc.update("insert into payment (id, business_id, invoice_id, checkout_session_id, provider, provider_payment_ref, amount_minor, currency, kind, status, occurred_at, verified_at, verification, refund_of_payment_id) "
+                        + "values (?, ?, ?, ?, 'P1', ?, 1500, 'ETB', 'REFUND', 'SUCCEEDED', now(), now(), 'MANUAL', ?)", refund, owner.businessId(), ok[0], co, id(), ok[1]);
                 yield new String[]{ok[0], refund};
             }
             case "payment-of-another-invoice" -> {

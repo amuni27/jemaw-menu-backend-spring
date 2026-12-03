@@ -23,6 +23,15 @@ public interface PaymentProviderClient {
     /** Confirms presence only: an empty result never justifies a new submission (BD-22). */
     Optional<ProviderRefund> findRefund(String providerPaymentRef, String refundRequestId);
 
+    /**
+     * AGF SUB-R5-07 (S-B): re-fetches the refund {@code providerRefundRef} and proves it refunds the payment Agafari recorded
+     * as {@code expectedProviderPaymentRef}, in the configured account and mode. Anything that can't be proven is refused
+     * ({@link ProviderRejectedException}) or uncertain; neither is ever a failed refund.
+     */
+    default VerifiedRefund verifyRefund(String providerRefundRef, String expectedProviderPaymentRef) {
+        throw new UnsupportedOperationException("This provider can't verify a refund");
+    }
+
     List<ProviderRecord> listSince(Instant since, RecordType type);
 
     SignatureVerifier signatureVerifier();

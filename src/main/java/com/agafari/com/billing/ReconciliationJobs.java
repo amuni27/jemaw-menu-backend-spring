@@ -20,10 +20,12 @@ public final class ReconciliationJobs {
     public static class Hourly implements JobHandler<Payload> {
 
         private final ReconciliationService reconciliation;
+        private final RefundSettlementService refunds;
         private final MonetizationClock clock;
 
-        public Hourly(ReconciliationService reconciliation, MonetizationClock clock) {
+        public Hourly(ReconciliationService reconciliation, RefundSettlementService refunds, MonetizationClock clock) {
             this.reconciliation = reconciliation;
+            this.refunds = refunds;
             this.clock = clock;
         }
 
@@ -40,6 +42,7 @@ public final class ReconciliationJobs {
         @Override
         public void handle(Payload payload) {
             reconciliation.hourly(clock.now());
+            refunds.sweep(clock.now()); // AGF SUB-R5-07 (S-F): settlement only, never a submission
         }
     }
 

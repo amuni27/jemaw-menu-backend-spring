@@ -103,6 +103,12 @@ public final class FakeProviderClient extends GuardedProviderClient {
     private volatile Runnable onRefund = () -> { };
     private final Map<String, String> lastRefundKey = new java.util.concurrent.ConcurrentHashMap<>();
     private final java.util.concurrent.atomic.AtomicInteger listCalls = new java.util.concurrent.atomic.AtomicInteger();
+    // AGF SUB-R5-07: what each refund the fake made refunds, and scripted re-fetch outcomes (SYNTHETIC)
+    private final Map<String, com.agafari.com.billing.port.VerifiedRefund> refundFacts = new java.util.concurrent.ConcurrentHashMap<>();
+    private final Map<String, com.agafari.com.billing.port.VerifiedRefund> refundOutcomes = new java.util.concurrent.ConcurrentHashMap<>();
+    private final java.util.concurrent.atomic.AtomicInteger verifyRefundCalls = new java.util.concurrent.atomic.AtomicInteger();
+    private volatile boolean verifyRefundRanInTransaction;
+    private volatile Runnable onVerifyRefund = () -> { };
 
     public FakeProviderClient script(Script value) {
         script = value;
@@ -191,6 +197,52 @@ public final class FakeProviderClient extends GuardedProviderClient {
         return listCalls.get();
     }
 
+    /**
+     * AGF SUB-R5-07: a re-fetch of the refund {@code ref} (one the fake made) reports {@code status}, with the facts it was made
+     * with, and the fake's ownership proof still applies. Unscripted, a refund the fake made is reported PENDING.
+     */
+    public FakeProviderClient refundOutcome(String ref, com.agafari.com.billing.port.ProviderRefundStatus status) {
+        var made = refundFacts.get(ref);
+        if (made == null) throw new IllegalArgumentException("The fake made no refund " + ref);
+        refundFacts.put(ref, new com.agafari.com.billing.port.VerifiedRefund(ref, made.providerPaymentRef(), status, made.amount(), PAID_AT.plusSeconds(60), made.refundRequestId()));
+        return this;
+    }
+
+    /** AGF SUB-R5-07: a re-fetch of {@code value.providerRefundRef()} answers with {@code value}, whatever the fake made. */
+    public FakeProviderClient refundOutcome(com.agafari.com.billing.port.VerifiedRefund value) {
+        refundOutcomes.put(value.providerRefundRef(), value);
+        return this;
+    }
+
+    public int verifyRefundCalls() {
+        return verifyRefundCalls.get();
+    }
+
+    public boolean verifyRefundRanInTransaction() {
+        return verifyRefundRanInTransaction;
+    }
+
+    /** AGF SUB-R5-07: runs at the start of each refund re-fetch, to hold or observe it. */
+    public FakeProviderClient onVerifyRefund(Runnable value) {
+        onVerifyRefund = value;
+        return this;
+    }
+
+    @Override
+    protected com.agafari.com.billing.port.VerifiedRefund doVerifyRefund(String ref, String expectedPaymentRef) {
+        verifyRefundCalls.incrementAndGet();
+        if (TransactionSynchronizationManager.isActualTransactionActive()) verifyRefundRanInTransaction = true;
+        onVerifyRefund.run();
+        if (script == Script.VERIFY_TIMEOUT) throw new ProviderTimeoutException("timed out");
+        var scripted = refundOutcomes.get(ref);
+        if (scripted != null) return scripted; // exactly what a test scripts, even a wrong answer, so the core's own checks are exercised
+        var made = refundFacts.get(ref);
+        if (made == null) throw new ProviderRejectedException("no such refund");
+        // the adapter's own proof: the refund refunds the payment Agafari expects, or nothing is reported at all
+        if (!made.providerPaymentRef().equals(expectedPaymentRef)) throw new ProviderRejectedException("the refund isn't a refund of that payment");
+        return made;
+    }
+
     public boolean refundRanInTransaction() {
         return refundRanInTransaction;
     }
@@ -262,6 +314,11 @@ public final class FakeProviderClient extends GuardedProviderClient {
         delayedFetches = 1;
         refundSubmitCalls.set(0);
         lastRefundKey.clear();
+        refundFacts.clear(); // AGF SUB-R5-07
+        refundOutcomes.clear();
+        verifyRefundCalls.set(0);
+        verifyRefundRanInTransaction = false;
+        onVerifyRefund = () -> { };
         records.clear(); // AGF SUB-R4-14: listings start empty in every test
         listCalls.set(0);
         refundRanInTransaction = false;
@@ -408,6 +465,8 @@ public final class FakeProviderClient extends GuardedProviderClient {
             submission = new RefundSubmission("fake_refund_" + ++nextRefund);
             refundsByKey.put(key, submission);
             refundsByRequest.put(paymentRef + "|" + metadata.get("refund_request_id"), new ProviderRefund(submission.providerRefundRef()));
+            refundFacts.put(submission.providerRefundRef(), new com.agafari.com.billing.port.VerifiedRefund(submission.providerRefundRef(), paymentRef,
+                    com.agafari.com.billing.port.ProviderRefundStatus.PENDING, amount, null, metadata.get("refund_request_id")));
         }
         timeoutOnce("refund:" + key);
         return submission;
@@ -470,6 +529,18 @@ public final class FakeProviderClient extends GuardedProviderClient {
                 String kind = node.path("state_kind").asString(""), ref = node.path("state_ref").asString("");
                 if (kind.isBlank() || ref.isBlank()) return Optional.empty();
                 return Optional.of(new com.agafari.com.billing.port.StateTrigger(com.agafari.com.billing.port.StateTrigger.Kind.valueOf(kind), ref));
+            } catch (JacksonException e) {
+                return Optional.empty();
+            }
+        }
+
+        /** AGF SUB-R5-07: a fake refund event names its refund in {@code refund_ref} and, optionally, {@code refund_request_id}. */
+        @Override
+        public Optional<com.agafari.com.billing.port.RefundTrigger> refundTrigger(byte[] body) {
+            try {
+                JsonNode node = new ObjectMapper().readTree(body);
+                String ref = node.path("refund_ref").asString("");
+                return ref.isBlank() ? Optional.empty() : Optional.of(new com.agafari.com.billing.port.RefundTrigger(ref, node.path("refund_request_id").asString("")));
             } catch (JacksonException e) {
                 return Optional.empty();
             }

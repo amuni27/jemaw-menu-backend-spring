@@ -385,7 +385,13 @@ class ResolutionEvidenceTest extends PaymentOutcomeTestBase {
         jdbc.update("delete from job where type = ? and key = ?", RefundService.JOB_TYPE, refund);
         if (!"REQUESTED".equals(status)) jdbc.update("update refund_request set status = 'SUBMITTING', idempotency_key = ?, submitted_at = now() where id = ?", "k-" + refund, refund);
         if ("SUBMITTED".equals(status) || "SUCCEEDED".equals(status)) jdbc.update("update refund_request set status = 'SUBMITTED', provider_refund_ref = ? where id = ?", "re_fake_" + refund.substring(0, 8), refund);
-        if ("SUCCEEDED".equals(status)) jdbc.update("update refund_request set status = 'SUCCEEDED' where id = ?", refund);
+        if ("SUCCEEDED".equals(status)) {
+            // AGF SUB-R5-07 (V23.8): a SUCCEEDED request needs its verified, linked REFUND row, as settlement writes it
+            jdbc.update("insert into payment (id, business_id, provider, provider_payment_ref, amount_minor, currency, kind, status, occurred_at, verified_at, verification, refund_of_payment_id) "
+                    + "select ?, business_id, provider, ?, amount_minor, currency, 'REFUND', 'SUCCEEDED', now(), now(), 'SIGNED_WEBHOOK+API_FETCH', id from payment where id = ?",
+                    java.util.UUID.randomUUID().toString(), "re_fake_" + refund.substring(0, 8), payment);
+            jdbc.update("update refund_request set status = 'SUCCEEDED' where id = ?", refund);
+        }
         if ("FAILED_DEFINITE".equals(status)) jdbc.update("update refund_request set status = 'FAILED_DEFINITE' where id = ?", refund);
         new TransactionTemplate(transactions).executeWithoutResult(s -> exceptions.create(t.businessId(), PaymentOutcome.LATE_PAYMENT, payment, null, null, refund, ET_AMOUNT, "ETB",
                 Instant.now(), true, "AUTO_HANDLING", Map.of(), clock.now()));

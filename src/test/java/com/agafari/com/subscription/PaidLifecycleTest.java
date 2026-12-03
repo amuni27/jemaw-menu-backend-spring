@@ -113,6 +113,14 @@ class PaidLifecycleTest extends AbstractIntegrationTest {
     }
 
     private String payment(String invoice, Map<String, String> o) {
+        if ("'REFUND'".equals(o.get("kind")) && !o.containsKey("refund_of_payment_id")) {
+            // AGF SUB-R5-07 (V23.8): a REFUND row names the verified charge it refunds (same restaurant, provider and currency)
+            Map<String, String> charge = new java.util.LinkedHashMap<>();
+            for (String k : java.util.List.of("business_id", "provider", "currency")) if (o.containsKey(k)) charge.put(k, o.get(k));
+            Map<String, String> linked = new java.util.LinkedHashMap<>(o);
+            linked.put("refund_of_payment_id", lit(payment(null, charge)));
+            o = linked;
+        }
         return insert("payment", m("business_id", lit(owner.businessId()), "invoice_id", invoice == null ? "null" : lit(invoice), "provider", "'P1'", "provider_payment_ref", lit(id()), "amount_minor", "1000", "currency", "'ETB'",
                 "kind", "'CHARGE'", "status", "'SUCCEEDED'", "occurred_at", "now()", "verified_at", "now()", "verification", lit(VERIFIED)), o);
     }

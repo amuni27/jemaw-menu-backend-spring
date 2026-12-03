@@ -257,4 +257,87 @@ class StripeRefundContractTest {
         p.refunds.add(p.refund(REQUEST, 2500, "failed"));
         assertThatThrownBy(() -> client.findRefund(p.invoiceRef, REQUEST)).isInstanceOf(IllegalStateException.class).hasMessageContaining("failed");
     }
+
+    // ---- AGF SUB-R5-07 (S-B, S-C): the refund re-fetch behind settlement (SYNTHETIC fixtures) ----
+
+    /** A refund Stripe holds for this payment, served by {@code GET /v1/refunds/<id>}. */
+    private Map<String, Object> held(Paid p, String status) {
+        Map<String, Object> refund = p.refund(REQUEST, 2500, status);
+        p.refunded(refund);
+        stub.on("GET", "/v1/refunds/" + refund.get("id"), c -> StripeStub.ok(StripeFixtures.json(refund)));
+        return refund;
+    }
+
+    @Test
+    void aSucceededRefundOfTheInvoicesPaymentIntentIsVerifiedWithItsFacts() {
+        Paid p = paid();
+        String id = (String) held(p, "succeeded").get("id");
+
+        var v = client.verifyRefund(id, p.invoiceRef);
+
+        assertThat(v.providerRefundRef()).isEqualTo(id);
+        assertThat(v.providerPaymentRef()).isEqualTo(p.invoiceRef);
+        assertThat(v.status()).isEqualTo(com.agafari.com.billing.port.ProviderRefundStatus.SUCCEEDED);
+        assertThat(v.amount()).isEqualTo(AMOUNT);
+        assertThat(v.refundRequestId()).isEqualTo(REQUEST);
+        assertThat(v.refundedAt()).isNotNull();
+        assertThat(posts()).as("a re-fetch never submits").isZero();
+        assertThat(stub.calls().stream().map(StripeStub.Call::path).toList()).as("gate 8 first").first().isEqualTo("/v1/account");
+    }
+
+    @Test
+    void stripeStatusesMapToSucceededFailedOrPendingAndAnyOtherIsUncertain() {
+        Map<String, com.agafari.com.billing.port.ProviderRefundStatus> expected = Map.of("succeeded", com.agafari.com.billing.port.ProviderRefundStatus.SUCCEEDED,
+                "failed", com.agafari.com.billing.port.ProviderRefundStatus.FAILED, "canceled", com.agafari.com.billing.port.ProviderRefundStatus.FAILED,
+                "pending", com.agafari.com.billing.port.ProviderRefundStatus.PENDING, "requires_action", com.agafari.com.billing.port.ProviderRefundStatus.PENDING);
+        expected.forEach((status, mapped) -> {
+            Paid p = paid();
+            assertThat(client.verifyRefund((String) held(p, status).get("id"), p.invoiceRef).status()).as(status).isEqualTo(mapped);
+        });
+        Paid p = paid();
+        String odd = (String) held(p, "reversed_by_magic").get("id");
+        assertThatThrownBy(() -> client.verifyRefund(odd, p.invoiceRef)).as("never guessed").isInstanceOf(IllegalStateException.class);
+    }
+
+    @Test
+    void aRefundOfAnotherPaymentIntentIsRefusedNeverReportedAsThisPaymentsRefund() {
+        Paid p = paid();
+        Map<String, Object> refund = held(p, "succeeded");
+        refund.put("payment_intent", "pi_synthetic_someone_else");
+
+        assertThatThrownBy(() -> client.verifyRefund((String) refund.get("id"), p.invoiceRef)).isInstanceOf(ProviderRejectedException.class);
+    }
+
+    @Test
+    void aReFetchRefusesLiveModeForeignReferencesAndAnotherRefundAndATimeoutDecidesNothing() {
+        Paid p = paid();
+        Map<String, Object> refund = held(p, "succeeded");
+        String id = (String) refund.get("id");
+
+        assertThatThrownBy(() -> client.verifyRefund("ch_synthetic", p.invoiceRef)).as("not a refund").isInstanceOf(ProviderRejectedException.class);
+        assertThatThrownBy(() -> client.verifyRefund(id, "pi_synthetic")).as("a Stripe payment is recorded by its invoice").isInstanceOf(ProviderRejectedException.class);
+        assertThat(stub.calls()).as("refused before any Stripe call").isEmpty();
+        p.invoice.put("livemode", true);
+        assertThatThrownBy(() -> client.verifyRefund(id, p.invoiceRef)).isInstanceOf(ProviderRejectedException.class);
+        p.invoice.put("livemode", false);
+        refund.put("id", "re_synthetic_another");
+        assertThatThrownBy(() -> client.verifyRefund(id, p.invoiceRef)).isInstanceOf(IllegalStateException.class);
+        stub.on("GET", "/v1/refunds/" + id, c -> StripeStub.timeout());
+        assertThatThrownBy(() -> client.verifyRefund(id, p.invoiceRef)).isInstanceOf(ProviderTimeoutException.class);
+    }
+
+    @Test
+    void aRefundEventNamesOnlyTheRefundToReFetchAndChargeRefundedNamesNothing() {
+        Paid p = paid();
+        Map<String, Object> refund = p.refund(REQUEST, 2500, "succeeded");
+        var verifier = client.signatureVerifier();
+
+        for (String type : java.util.List.of("refund.created", "refund.updated", "refund.failed")) {
+            var trigger = verifier.refundTrigger(StripeFixtures.event(type, refund).getBytes(java.nio.charset.StandardCharsets.UTF_8));
+            assertThat(trigger).as(type).contains(new com.agafari.com.billing.port.RefundTrigger((String) refund.get("id"), REQUEST));
+        }
+        assertThat(verifier.refundTrigger(StripeFixtures.event("charge.refunded", Map.of("id", "ch_synthetic", "object", "charge")).getBytes(java.nio.charset.StandardCharsets.UTF_8)))
+                .isEmpty();
+        assertThat(verifier.paymentReference(StripeFixtures.event("refund.updated", refund).getBytes(java.nio.charset.StandardCharsets.UTF_8))).as("never a payment").isEmpty();
+    }
 }

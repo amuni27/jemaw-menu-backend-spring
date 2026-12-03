@@ -79,7 +79,9 @@ class ProviderActivationUnavailableTest {
             String lower = code.toLowerCase();
             return lower.contains("'provider'") || lower.contains("subscriptionsource.provider.name()") || lower.contains("insert into payment")
                     || lower.contains("insert into billing_invoice");
-        }, OUTCOME_SERVICE, RENEWALS)).isEmpty();
+        }, OUTCOME_SERVICE, RENEWALS, "billing/RefundSettlementService.java")).as("AGF SUB-R5-07 (S-D): settlement writes only the verified REFUND row").isEmpty();
+        assertThat(offenders(code -> withoutComments(code).contains(".verifyRefund("), "billing/RefundSettlementService.java", "billing/port/GuardedProviderClient.java"))
+                .as("SUB-R5-07: only settlement re-fetches refunds").isEmpty();
         assertThat(offenders(code -> code.toLowerCase().contains("insert into refund_request"), "billing/RefundService.java")).as("SUB-R4-13: one refund-request writer").isEmpty();
         assertThat(offenders(code -> withoutComments(code).contains(".submitRefund(") || withoutComments(code).contains(".findRefund("),
                 "billing/RefundService.java", "billing/port/GuardedProviderClient.java")).as("SUB-R4-13: only RefundService calls the provider about refunds").isEmpty();
@@ -99,7 +101,8 @@ class ProviderActivationUnavailableTest {
     @Test
     void onlyTheInboxHandlerAndAnExceptionReplayCallThePaymentOutcomeService() throws IOException {
         assertThat(offenders(code -> withoutComments(code).contains("PaymentOutcomeService"), OUTCOME_SERVICE, HANDLER, EXCEPTIONS, "billing/RefundService.java",
-                "billing/ReconciliationService.java", "billing/RenewalSweep.java", RENEWALS)).isEmpty();
+                "billing/ReconciliationService.java", "billing/RenewalSweep.java", RENEWALS,
+                "billing/RefundSettlementService.java")).isEmpty(); // AGF SUB-R5-07: settlement only reads the billing gate, as RefundService does
         // AGF SUB-R5-03: the renewal path is entered only from PaymentOutcomeService, so inbox.process stays the one way in
         assertThat(offenders(code -> withoutComments(code).contains("RenewalOutcomes"), OUTCOME_SERVICE, RENEWALS)).as("only PaymentOutcomeService calls RenewalOutcomes").isEmpty();
         assertThat(offenders(code -> java.util.regex.Pattern.compile("outcomes\\.(process|replay)\\(").matcher(withoutComments(code)).find(), HANDLER, EXCEPTIONS))

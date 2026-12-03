@@ -32,6 +32,14 @@ public interface SignatureVerifier {
     }
 
     /**
+     * AGF SUB-R5-07 (S-C): the refund a stored refund event asks Agafari to re-fetch. Only what to re-fetch is read; the event
+     * body is never evidence. Empty for every other event.
+     */
+    default Optional<RefundTrigger> refundTrigger(byte[] rawBody) {
+        return Optional.empty();
+    }
+
+    /**
      * AGF BILLING-UNSUPPORTED-EVENTS (register §96 U-1): whether Agafari processes events of this exact type from this
      * provider. A provider that names its handled types lists them, so any other type, including one the provider adds later,
      * is ignored, not retried. A provider that names none is treated as before: every type is processed.

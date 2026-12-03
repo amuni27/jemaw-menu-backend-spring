@@ -36,6 +36,11 @@ public final class RotatingSignatureVerifier implements SignatureVerifier {
         return current.stateTrigger(rawBody);
     }
 
+    @Override
+    public Optional<RefundTrigger> refundTrigger(byte[] rawBody) {
+        return current.refundTrigger(rawBody);
+    }
+
     /** AGF register §96 U-1: the handled types are the provider's, whichever secret signed the event. */
     @Override
     public boolean handlesEventType(String type) {

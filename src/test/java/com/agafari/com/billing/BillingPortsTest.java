@@ -80,6 +80,11 @@ class BillingPortsTest {
                 Map.entry("verifyPayment", c -> c.verifyPayment("p")),
                 Map.entry("submitRefund", c -> c.submitRefund("p", TEN, "k", META)),
                 Map.entry("findRefund", c -> c.findRefund("p", "r1")),
+                Map.entry("verifyRefund", c -> { // AGF SUB-R5-07: a scripted answer, so only the transaction guard decides
+                    ((com.agafari.com.billing.fake.FakeProviderClient) c).refundOutcome(new com.agafari.com.billing.port.VerifiedRefund("re_1", "p",
+                            com.agafari.com.billing.port.ProviderRefundStatus.PENDING, TEN, null, "r1"));
+                    c.verifyRefund("re_1", "p");
+                }),
                 Map.entry("listSince", c -> c.listSince(T, RecordType.PAYMENT)),
                 Map.entry("signatureVerifier", PaymentProviderClient::signatureVerifier),
                 Map.entry("subscriptionOfPayment", c -> c.subscriptionOfPayment("p")), // AGF SUB-R5-02 (D4)

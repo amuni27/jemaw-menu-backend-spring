@@ -641,6 +641,37 @@ public final class StripeProviderClient extends GuardedProviderClient {
         });
     }
 
+    /**
+     * AGF SUB-R5-07 (S-B): the refund as Stripe holds it now, proven to refund the invoice Agafari recorded: gate 8 first, then
+     * the refund itself, then the invoice (test mode, this invoice, paid) and its single paid PaymentIntent, which must be the
+     * refund's. {@code succeeded} is SUCCEEDED; {@code failed} and {@code canceled} are FAILED; {@code pending} and
+     * {@code requires_action} are PENDING. A refund of another payment is refused; anything unreadable is uncertain
+     * ({@link IllegalStateException}); neither is ever a failed refund.
+     */
+    @Override
+    protected com.agafari.com.billing.port.VerifiedRefund doVerifyRefund(String refundRef, String expectedPaymentRef) {
+        if (refundRef == null || !(refundRef.startsWith("re_") || refundRef.startsWith("pyr_"))) throw new ProviderRejectedException("Not a Stripe refund reference");
+        requireInvoiceRef(expectedPaymentRef);
+        requireAccount(); // AGF gate 8: after the local checks, before the first Stripe call
+        Refund r = call("refund lookup", () -> stripe.v1().refunds().retrieve(refundRef));
+        if (r == null || !refundRef.equals(r.getId())) throw new IllegalStateException("Stripe returned another refund; the outcome is uncertain");
+        String paymentIntentRef = paymentIntentOf(refundableInvoice(expectedPaymentRef));
+        if (paymentIntentRef == null) throw new IllegalStateException("The invoice doesn't have exactly one paid PaymentIntent; the refund can't be verified");
+        if (!paymentIntentRef.equals(r.getPaymentIntent())) throw new ProviderRejectedException("The refund isn't a refund of the expected invoice's PaymentIntent");
+        Currency refundCurrency = currency(r.getCurrency());
+        if (r.getAmount() == null || r.getAmount() <= 0 || refundCurrency == null) throw new IllegalStateException("Stripe's refund has no usable amount or currency");
+        var status = switch (String.valueOf(r.getStatus())) {
+            case "succeeded" -> com.agafari.com.billing.port.ProviderRefundStatus.SUCCEEDED;
+            case "failed", "canceled" -> com.agafari.com.billing.port.ProviderRefundStatus.FAILED;
+            case "pending", "requires_action" -> com.agafari.com.billing.port.ProviderRefundStatus.PENDING;
+            default -> throw new IllegalStateException("Stripe reports a refund status Agafari doesn't know; the outcome is uncertain");
+        };
+        Instant created = r.getCreated() == null ? null : Instant.ofEpochSecond(r.getCreated());
+        if (status == com.agafari.com.billing.port.ProviderRefundStatus.SUCCEEDED && created == null) throw new IllegalStateException("Stripe's refund has no time");
+        return new com.agafari.com.billing.port.VerifiedRefund(r.getId(), expectedPaymentRef, status, new Money(r.getAmount(), refundCurrency), created,
+                r.getMetadata() == null ? null : r.getMetadata().get(META_REFUND_REQUEST));
+    }
+
     /** The request id the core's key ({@code refund:<id>}) and metadata (exactly {@code refund_request_id}) both carry. */
     private static String refundRequestOf(String idempotencyKey, Map<String, String> metadata) {
         String requestId = metadata == null || metadata.size() != 1 ? null : metadata.get(META_REFUND_REQUEST);

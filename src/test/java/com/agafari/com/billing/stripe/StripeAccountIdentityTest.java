@@ -73,6 +73,7 @@ class StripeAccountIdentityTest {
         ops.put("subscription state", c -> c.subscriptionState("sub_synthetic"));
         ops.put("portal session", c -> c.createPortalSession("cus_synthetic"));
         ops.put("cancel subscription", c -> c.cancelSubscription("sub_synthetic"));
+        ops.put("verify refund", c -> c.verifyRefund("re_synthetic", "in_synthetic")); // AGF SUB-R5-07
         return ops;
     }
 
@@ -164,7 +165,7 @@ class StripeAccountIdentityTest {
             assertThat(guard).as(method.lines().filter(l -> l.contains("protected ")).findFirst().orElse("?")).isPositive().isLessThan(firstCall);
             checked++;
         }
-        assertThat(checked).as("every operation that calls Stripe directly").isEqualTo(9);
+        assertThat(checked).as("every operation that calls Stripe directly (SUB-R5-07 adds the refund re-fetch)").isEqualTo(10);
         // AGF SUB-R5-05: the refund lookup reaches Stripe only through helpers; its account check comes first too
         String lookup = source.substring(source.indexOf("protected Optional<ProviderRefund> doFindRefund"));
         lookup = lookup.substring(0, lookup.indexOf("\n    }\n"));

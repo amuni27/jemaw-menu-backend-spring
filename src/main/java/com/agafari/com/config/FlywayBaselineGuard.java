@@ -70,7 +70,8 @@ public final class FlywayBaselineGuard {
                     "payment_append_only", "billing_invoice_guard", "subscription_period_guard", "provider_row_has_evidence", // V23.2: AGF SUB-R4-02
                     "refund_request_guard", "billing_exception_guard", // V23.3: AGF SUB-R4-03
                     "checkout_session_change_guard", "scheduled_change_funding_guard", "scheduled_change_applied_evidence", // V23.5: AGF SUB-R4-15
-                    "billing_job_restaurant"); // V23.6: AGF EX-F
+                    "billing_job_restaurant", // V23.6: AGF EX-F
+                    "payment_refund_guard", "refund_request_settled_evidence"); // V23.8: AGF SUB-R5-07
 
     private FlywayBaselineGuard() {
     }

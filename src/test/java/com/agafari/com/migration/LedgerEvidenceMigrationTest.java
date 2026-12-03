@@ -113,6 +113,12 @@ class LedgerEvidenceMigrationTest extends AbstractIntegrationTest {
     }
 
     private String payment(JdbcTemplate t, String invoice, Map<String, String> o) {
+        if ("'REFUND'".equals(o.get("kind")) && !o.containsKey("refund_of_payment_id")) {
+            // AGF SUB-R5-07 (V23.8): a REFUND row names the verified charge it refunds (same restaurant, provider and currency)
+            Map<String, String> charge = new LinkedHashMap<>(m("invoice_id", "null"));
+            for (String k : List.of("business_id", "provider", "currency")) if (o.containsKey(k)) charge.put(k, o.get(k));
+            o = with(o, "refund_of_payment_id", lit(payment(t, null, charge)));
+        }
         return insert(t, "payment", m("business_id", lit(owner.businessId()), "invoice_id", lit(invoice), "checkout_session_id", lit(checkout), "provider", "'P1'",
                 "provider_payment_ref", lit(id()), "amount_minor", "1000", "currency", "'ETB'", "kind", "'CHARGE'", "status", "'SUCCEEDED'",
                 "occurred_at", "now()", "verified_at", "now()", "verification", lit(VERIFIED)), o);
@@ -565,7 +571,8 @@ class LedgerEvidenceMigrationTest extends AbstractIntegrationTest {
     @Test
     void noForeignKeyCanCascadeIntoTheLedger() {
         assertThat(jdbc.queryForObject("select count(*) from pg_constraint where contype = 'f' and confdeltype <> 'a' and conrelid::regclass::text in ('payment', 'billing_invoice', 'subscription_period')", Integer.class)).isZero();
-        assertThat(jdbc.queryForObject("select count(*) from pg_constraint where contype = 'f' and conrelid::regclass::text in ('payment', 'billing_invoice', 'subscription_period')", Integer.class)).isEqualTo(10);
+        assertThat(jdbc.queryForObject("select count(*) from pg_constraint where contype = 'f' and conrelid::regclass::text in ('payment', 'billing_invoice', 'subscription_period')", Integer.class))
+                .as("AGF SUB-R5-07 (V23.8) adds fk_payment_refund_of").isEqualTo(11);
     }
 
     @Test

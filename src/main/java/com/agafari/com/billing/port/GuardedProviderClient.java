@@ -47,6 +47,18 @@ public abstract class GuardedProviderClient implements PaymentProviderClient {
         return doFindRefund(providerPaymentRef, refundRequestId);
     }
 
+    /** AGF SUB-R5-07. */
+    @Override
+    public final VerifiedRefund verifyRefund(String providerRefundRef, String expectedProviderPaymentRef) {
+        ProviderCallGuard.assertNoTransaction();
+        return doVerifyRefund(providerRefundRef, expectedProviderPaymentRef);
+    }
+
+    /** Not abstract: a provider without verified refunds (Chapa, the architecture stub) needs nothing. */
+    protected VerifiedRefund doVerifyRefund(String providerRefundRef, String expectedProviderPaymentRef) {
+        throw new UnsupportedOperationException("This provider can't verify a refund");
+    }
+
     @Override
     public final List<ProviderRecord> listSince(Instant since, RecordType type) {
         ProviderCallGuard.assertNoTransaction();

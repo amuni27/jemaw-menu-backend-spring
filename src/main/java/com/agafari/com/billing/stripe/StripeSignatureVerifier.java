@@ -92,11 +92,28 @@ final class StripeSignatureVerifier implements SignatureVerifier {
     }
 
     /**
+     * AGF SUB-R5-07 (S-C): a refund event names its refund and, in its metadata, the refund request it was made for. Only what
+     * to re-fetch is read; {@code charge.refunded} is not a refund event here (charge-level, ambiguous) and stays ignored.
+     */
+    public static final java.util.Set<String> REFUND_EVENT_TYPES = java.util.Set.of("refund.created", "refund.updated", "refund.failed");
+
+    @Override
+    public Optional<com.agafari.com.billing.port.RefundTrigger> refundTrigger(byte[] rawBody) {
+        JsonNode event = parse(rawBody);
+        if (!REFUND_EVENT_TYPES.contains(event.path("type").asString(""))) return Optional.empty();
+        JsonNode object = event.path("data").path("object");
+        String ref = object.path("id").asString("");
+        if (!(ref.startsWith("re_") || ref.startsWith("pyr_"))) return Optional.empty();
+        return Optional.of(new com.agafari.com.billing.port.RefundTrigger(ref, object.path("metadata").path("refund_request_id").asString("")));
+    }
+
+    /**
      * AGF BILLING-UNSUPPORTED-EVENTS (register §96 U-1): the event types Agafari processes, exactly: two payment events
-     * ({@link #paymentReference}) and three state events ({@link #stateTrigger}). Any other type is kept and ignored.
+     * ({@link #paymentReference}), three state events ({@link #stateTrigger}) and, from SUB-R5-07, three refund events
+     * ({@link #refundTrigger}). Any other type is kept and ignored.
      */
     public static final java.util.Set<String> HANDLED_EVENT_TYPES = java.util.Set.of("checkout.session.completed", "invoice.paid", "invoice.payment_failed",
-            "customer.subscription.updated", "customer.subscription.deleted");
+            "customer.subscription.updated", "customer.subscription.deleted", "refund.created", "refund.updated", "refund.failed");
 
     @Override
     public boolean handlesEventType(String type) {

@@ -130,6 +130,12 @@ class FinancialSchemaMigrationTest extends AbstractIntegrationTest {
     }
 
     private void move(String refund, String to) {
+        // AGF SUB-R5-07 (V23.8): a SUCCEEDED request needs its verified, linked REFUND row at commit; written first, as settlement does
+        if ("SUCCEEDED".equals(to)) {
+            jdbc.update("insert into payment (id, business_id, provider, provider_payment_ref, amount_minor, currency, kind, status, occurred_at, verified_at, verification, refund_of_payment_id) "
+                    + "select ?, p.business_id, p.provider, coalesce(r.provider_refund_ref, 'ref-' || r.id), r.amount_minor, p.currency, 'REFUND', 'SUCCEEDED', now(), now(), "
+                    + "'SIGNED_WEBHOOK+API_FETCH', p.id from refund_request r join payment p on p.id = r.payment_id where r.id = ? on conflict do nothing", id(), refund);
+        }
         jdbc.update("update refund_request set status = ?, idempotency_key = coalesce(idempotency_key, 'refund:' || id), submitted_at = coalesce(submitted_at, now()), "
                 + "provider_refund_ref = case when ? in ('SUBMITTED', 'SUCCEEDED') then coalesce(provider_refund_ref, 'ref-' || id) else provider_refund_ref end where id = ?", to, to, refund);
     }
@@ -478,7 +484,9 @@ class FinancialSchemaMigrationTest extends AbstractIntegrationTest {
     @ParameterizedTest(name = "{0}")
     @MethodSource("notAVerifiedCharge")
     void aRefundNeedsAVerifiedCharge(String name, Map<String, String> onPayment) {
-        String p = payment(owner.businessId(), onPayment);
+        Map<String, String> row = new LinkedHashMap<>(onPayment);
+        if ("'REFUND'".equals(row.get("kind"))) row.put("refund_of_payment_id", lit(charge)); // AGF SUB-R5-07 (V23.8): a REFUND row names its charge
+        String p = payment(owner.businessId(), row);
         assertThatThrownBy(() -> refund(m("payment_id", lit(p)))).hasMessageContaining("a refund needs a verified charge");
     }
 

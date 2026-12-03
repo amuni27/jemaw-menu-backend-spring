@@ -56,8 +56,11 @@ class VerifiedPaymentMigrationTest extends AbstractIntegrationTest {
 
     private String insert(String table, String business, String ref, String kind, String status, String verifiedAt, String verification) {
         String pid = id();
-        jdbc.update("insert into " + table + " (id, business_id, provider, provider_payment_ref, amount_minor, currency, kind, status, occurred_at, verified_at, verification) "
-                + "values (?, ?, 'P1', ?, 1000, 'ETB', '" + kind + "', '" + status + "', now(), " + verifiedAt + ", " + verification + ")", pid, business, ref);
+        // AGF SUB-R5-07 (V23.8): on the current schema a REFUND row names the verified charge it refunds (an older DEV schema has no link)
+        String charge = "REFUND".equals(kind) && !table.contains(".") ? insert(table, business, id(), "CHARGE", "SUCCEEDED", "now()", WEBHOOK) : null;
+        jdbc.update("insert into " + table + " (id, business_id, provider, provider_payment_ref, amount_minor, currency, kind, status, occurred_at, verified_at, verification"
+                + (charge == null ? "" : ", refund_of_payment_id") + ") values (?, ?, 'P1', ?, 1000, 'ETB', '" + kind + "', '" + status + "', now(), " + verifiedAt + ", " + verification
+                + (charge == null ? "" : ", '" + charge + "'") + ")", pid, business, ref);
         return pid;
     }
 

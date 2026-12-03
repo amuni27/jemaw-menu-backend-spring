@@ -175,6 +175,14 @@ public class PaymentOutcomeService implements com.agafari.com.subscription.HeldF
         this.unattributed = unattributed;
     }
 
+    // AGF SUB-R5-07: null in hand-built services: a refund event then stays unprocessed, as before
+    private RefundSettlementService refundSettlement;
+
+    @Autowired(required = false)
+    void setRefundSettlement(RefundSettlementService refundSettlement) {
+        this.refundSettlement = refundSettlement;
+    }
+
     /**
      * AGF B-L1 (register §93): an active local sandbox opens the US path while the gates are open, and only until its
      * acknowledged time ({@link #billingActive}); never Ethiopia. Without one, nothing changes.
@@ -233,6 +241,11 @@ public class PaymentOutcomeService implements com.agafari.com.subscription.HeldF
             if (!client.signatureVerifier().handlesEventType(type)) return ignoreUnsupported(event, type, (String) stored.get("event_id"));
         }
         byte[] body = event.payload().getBytes(StandardCharsets.UTF_8);
+        if (!event.internal() && refundSettlement != null) {
+            // AGF SUB-R5-07 (S-C): a refund event names a refund, never a payment; it is settled only on the re-fetch
+            var refund = client.signatureVerifier().refundTrigger(body);
+            if (refund.isPresent()) return settleRefund(event, strategy, refund.get());
+        }
         String ref = event.internal() ? internalReference(event) : client.signatureVerifier().paymentReference(body).orElse(null);
         if (ref == null && !event.internal() && renewals != null) {
             // AGF SUB-R5-03: a state event (failed renewal, subscription change or deletion) names what to re-fetch, never a payment
@@ -295,6 +308,26 @@ public class PaymentOutcomeService implements com.agafari.com.subscription.HeldF
     }
 
     // ---- outside the transaction ----
+
+    /** AGF SUB-R5-07: pending or in-flight stays PENDING and is retried; unmatched or contradicting evidence is quarantined. */
+    private Result settleRefund(Event event, BillingStrategy strategy, com.agafari.com.billing.port.RefundTrigger trigger) {
+        RefundSettlementService.Outcome o;
+        try {
+            o = refundSettlement.settle(strategy, trigger, event.verification(), event.id());
+        } catch (ProviderTimeoutException e) {
+            note(event, "UNRESOLVED: the provider timed out");
+            throw new TransientJobException("The provider timed out verifying a refund", e);
+        }
+        return switch (o.settlement()) {
+            case PENDING, WAITING -> {
+                note(event, "UNRESOLVED: " + o.reason());
+                throw new TransientJobException("The refund outcome is unresolved", null);
+            }
+            case QUARANTINED -> quarantine(event, "REFUND_UNMATCHED: " + o.reason());
+            case DISCREPANCY -> quarantine(event, o.reason());
+            case SUCCEEDED, FAILED, ALREADY_SETTLED -> finishWithoutOwner(event, "PROCESSED", "REFUND_" + o.settlement() + ": " + o.reason(), Result.PROCESSED);
+        };
+    }
 
     private static RenewalOutcomes.EventRef renewalRef(Event event) {
         return new RenewalOutcomes.EventRef(event.id(), event.provider(), event.status(), event.replay(), event.verification());

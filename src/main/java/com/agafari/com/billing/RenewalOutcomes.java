@@ -420,6 +420,9 @@ public class RenewalOutcomes {
         String target = b.subscriptionRef() != null ? b.subscriptionRef() : b.invoiceRef();
         audit.success(REVIEW_REQUIRED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, target,
                 clip("invoice=" + b.invoiceRef() + " payment=" + paymentId + " " + why + "; not cancelled automatically"));
+        // AGF D-4 (register §109, K-B): structured, on the payment: an operator investigates (H1); never permission to cancel
+        if (paymentId != null) audit.success(CancellationHandBack.REVIEW_ACTION, null, AdminAuditService.SYSTEM, CancellationHandBack.TARGET_PAYMENT, paymentId,
+                CancellationHandBack.detail(CancellationHandBack.REVIEW_REQUIRED, b.subscriptionRef()));
     }
 
     /** No PII or secrets: identifiers, amounts, times and the rows' inputs and result. */

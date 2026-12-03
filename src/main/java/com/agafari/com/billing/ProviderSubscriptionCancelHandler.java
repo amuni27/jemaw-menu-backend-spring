@@ -156,13 +156,13 @@ public class ProviderSubscriptionCancelHandler implements JobHandler<ProviderSub
                 return ownEndedRow && ownCustomer ? null : "N6_OWNERSHIP_NOT_PROVEN";
             });
             if (refused != null) {
-                handBack(paid, refused, "subscription=" + state.subscriptionRef());
+                handBack(paid, refused, "subscription=" + state.subscriptionRef(), state.subscriptionRef());
                 return;
             }
         } else {
             // C2: the provider's own checkout record names this payment's checkout and restaurant
             if (!paid.checkoutId().equals(state.agafariCheckoutId()) || !paid.businessId().equals(state.agafariBusinessId())) {
-                handBack(paid, "C2_OWNERSHIP_NOT_PROVEN", "subscription=" + state.subscriptionRef());
+                handBack(paid, "C2_OWNERSHIP_NOT_PROVEN", "subscription=" + state.subscriptionRef(), state.subscriptionRef());
                 return;
             }
             // C4: never cancel a subscription that backs an Agafari entitlement (checked under the restaurant lock)
@@ -171,7 +171,7 @@ public class ProviderSubscriptionCancelHandler implements JobHandler<ProviderSub
                 return jdbc.queryForObject("select count(*) from business_subscription where provider_subscription_ref = ?", Integer.class, state.subscriptionRef()) > 0;
             }));
             if (activated) {
-                handBack(paid, "C4_SUBSCRIPTION_IS_ACTIVATED", "subscription=" + state.subscriptionRef());
+                handBack(paid, "C4_SUBSCRIPTION_IS_ACTIVATED", "subscription=" + state.subscriptionRef(), state.subscriptionRef());
                 return;
             }
         }
@@ -181,12 +181,12 @@ public class ProviderSubscriptionCancelHandler implements JobHandler<ProviderSub
             return;
         }
         if (!state.cancellable()) {
-            handBack(paid, "C6_STATUS_NOT_CANCELLABLE", "status=" + state.status());
+            handBack(paid, "C6_STATUS_NOT_CANCELLABLE", "status=" + state.status(), state.subscriptionRef());
             return;
         }
         // C5: cancelling stops collection of every finalized invoice of the customer, so never while another is open
         if (state.otherOpenInvoices()) {
-            handBack(paid, "C5_OTHER_OPEN_INVOICES", "subscription=" + state.subscriptionRef());
+            handBack(paid, "C5_OTHER_OPEN_INVOICES", "subscription=" + state.subscriptionRef(), state.subscriptionRef());
             return;
         }
 
@@ -196,12 +196,12 @@ public class ProviderSubscriptionCancelHandler implements JobHandler<ProviderSub
         } catch (ProviderTimeoutException e) {
             // uncertain: the next attempt re-fetches first (cancelling is idempotent by definition at the provider)
             if (lastRun(paid.id())) {
-                handBack(paid, "CANCELLATION_OUTCOME_UNCERTAIN", "subscription=" + state.subscriptionRef());
+                handBack(paid, "CANCELLATION_OUTCOME_UNCERTAIN", "subscription=" + state.subscriptionRef(), state.subscriptionRef());
                 return;
             }
             throw new TransientJobException("The provider timed out cancelling a subscription", e);
         } catch (ProviderRejectedException e) {
-            handBack(paid, "PROVIDER_REFUSED_CANCELLATION", "subscription=" + state.subscriptionRef());
+            handBack(paid, "PROVIDER_REFUSED_CANCELLATION", "subscription=" + state.subscriptionRef(), state.subscriptionRef());
             return;
         }
         record(result == SubscriptionCancelResult.CANCELLED ? CANCELLED : ALREADY_CANCELLED, paid, state.subscriptionRef(), "payment=" + paid.id());
@@ -223,9 +223,14 @@ public class ProviderSubscriptionCancelHandler implements JobHandler<ProviderSub
     }
 
     private void handBack(Paid paid, String reason, String detail) {
+        handBack(paid, reason, detail, null);
+    }
+
+    /** AGF D-4 (register §109, K-B): the subscription concerned is passed on as a structured value, when known. */
+    private void handBack(Paid paid, String reason, String detail, String subscriptionRef) {
         transaction.executeWithoutResult(s -> {
             locks.restaurant(paid.businessId());
-            exceptions.handBackPayment(paid.id(), reason, detail);
+            exceptions.handBackPayment(paid.id(), reason, detail, subscriptionRef);
         });
         log.warn("event=billing.provider_subscription_not_cancelled paymentId={} reason={}", paid.id(), reason);
     }

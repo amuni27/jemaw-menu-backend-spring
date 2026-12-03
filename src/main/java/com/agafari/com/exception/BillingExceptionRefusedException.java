@@ -8,6 +8,8 @@ public class BillingExceptionRefusedException extends RuntimeException {
     public static final String VERSION_CONFLICT = "BILLING_EXCEPTION_VERSION_CONFLICT";
     public static final String NOT_ALLOWED = "BILLING_EXCEPTION_ACTION_NOT_ALLOWED";
     public static final String NOT_REPLAYABLE = "BILLING_EXCEPTION_NOT_REPLAYABLE";
+    /** AGF D-4 (register §109): no resolution while a refund for the payment is in progress. */
+    public static final String REFUND_IN_PROGRESS = "BILLING_EXCEPTION_REFUND_IN_PROGRESS";
 
     private final HttpStatus status;
     private final String code;

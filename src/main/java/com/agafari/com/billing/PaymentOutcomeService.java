@@ -685,6 +685,9 @@ public class PaymentOutcomeService implements com.agafari.com.subscription.HeldF
         String target = b.subscriptionRef() != null ? b.subscriptionRef() : b.invoiceRef();
         audit.success(REVIEW_REQUIRED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, target,
                 clip("invoice=" + b.invoiceRef() + " payment=" + paymentId + " checkout=" + checkoutId + " " + why + "; not cancelled automatically"));
+        // AGF D-4 (register §109, K-B): structured, on the payment: an operator investigates (H1); never permission to cancel
+        if (paymentId != null) audit.success(CancellationHandBack.REVIEW_ACTION, null, AdminAuditService.SYSTEM, CancellationHandBack.TARGET_PAYMENT, paymentId,
+                CancellationHandBack.detail(CancellationHandBack.REVIEW_REQUIRED, b.subscriptionRef()));
     }
 
     /** PO U5: stored once, never overwritten; a different later value is only logged. */

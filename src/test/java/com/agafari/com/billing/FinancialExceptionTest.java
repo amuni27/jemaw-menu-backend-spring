@@ -559,7 +559,10 @@ class FinancialExceptionTest extends PaymentOutcomeTestBase {
         process(event(paid(checkout(owner, CheckoutKind.NEW, null, price, ET_AMOUNT, expires), expires.plusSeconds(1))));
         String id = exceptionOf(owner, PaymentOutcome.REFUND_REQUIRED_MANUAL);
 
-        assertThat(act(id, "resolve", actionBody(id, "\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded at the bank\"")).getStatus()).isEqualTo(200);
+        // AGF D-4 / K-E (register §111): a non-Stripe refund is evidenced by a structured method and reference; a note alone is not
+        assertThat(act(id, "resolve", actionBody(id, "\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded at the bank\"")).getStatus()).isEqualTo(400);
+        assertThat(act(id, "resolve", actionBody(id, "\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded at the bank\",\"externalRefundMethod\":\"BANK_TRANSFER\","
+                + "\"externalRefundReference\":\"CBE-TRF-0042\"")).getStatus()).isEqualTo(200);
 
         assertThat(refunds(owner)).isZero();
         assertThat(exceptionRow(id)).containsEntry("status", "RESOLVED");

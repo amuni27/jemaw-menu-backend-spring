@@ -295,6 +295,9 @@ class RenewalFlowTest extends PaymentOutcomeTestBase {
         assertThat(e).containsEntry("code", RenewalOutcome.PAID_AFTER_EXPIRY).containsEntry("status", "AUTO_HANDLING");
         assertThat(jdbc.queryForObject("select status from refund_request where id = ?", String.class, e.get("refund_request_id"))).isEqualTo("REQUESTED");
         assertThat(count("select count(*) from admin_audit_event where action = 'PROVIDER_SUBSCRIPTION_REVIEW_REQUIRED' and target_id = ?", s.ref())).isEqualTo(1);
+        // AGF D-4 (register §109, K-B): structured, on the payment
+        assertThat(count("select count(*) from admin_audit_event where action = 'PROVIDER_SUBSCRIPTION_CANCELLATION_REVIEW' and target_type = 'PAYMENT' and target_id = ?",
+                e.get("payment_id"))).isEqualTo(1);
     }
 
     // ---- S7: deletion ----

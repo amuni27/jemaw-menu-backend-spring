@@ -126,6 +126,9 @@ class RenewalCancelTest extends PaymentOutcomeTestBase {
         cancelJob.handle(new ProviderSubscriptionCancelHandler.Payload(paymentId));
         assertThat(fakeEt.cancelled()).isEmpty();
         assertThat(exceptionStatus(paymentId)).as("handed back to an operator").isEqualTo("OPEN");
+        // AGF D-4 (register §109, K-A/K-B): a structured "cancelling is forbidden" action on the payment, naming the subscription
+        assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'PROVIDER_SUBSCRIPTION_CANCELLATION_FORBIDDEN' and target_type = 'PAYMENT' "
+                + "and target_id = ?", String.class, paymentId)).endsWith("subscription=sub_someone_else");
     }
 
     @Test

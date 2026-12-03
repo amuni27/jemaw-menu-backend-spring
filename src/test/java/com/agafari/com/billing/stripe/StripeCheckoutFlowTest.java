@@ -443,6 +443,9 @@ class StripeCheckoutFlowTest extends AbstractIntegrationTest {
         assertThat(payments(t)).as("the charge is accounted for").isEqualTo(1);
         assertThat(cancelJobs(paymentId(p))).isZero();
         assertThat(audits("PROVIDER_SUBSCRIPTION_REVIEW_REQUIRED", p.subscriptionRef)).isEqualTo(1);
+        // AGF D-4 (register §109, K-B): the review is also a structured action on the payment: an investigation, never permission
+        assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'PROVIDER_SUBSCRIPTION_CANCELLATION_REVIEW' and target_type = 'PAYMENT' and target_id = ?",
+                String.class, paymentId(p))).isEqualTo("reason=REVIEW_REQUIRED subscription=" + p.subscriptionRef);
     }
 
     @Test

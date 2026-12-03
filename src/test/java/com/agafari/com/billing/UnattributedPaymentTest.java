@@ -361,7 +361,8 @@ class UnattributedPaymentTest extends PaymentOutcomeTestBase {
     void the48HourEscalationLeavesResolvedRowsAloneAndAlsoCoversUnverifiedOutcomes() throws Exception {
         process(event(verified(micros(Instant.now()), Map.of())));
         String resolved = (String) onlyException(UNATTRIBUTED).get("id");
-        assertThat(act(resolved, "resolve", "{\"rowVersion\":" + version(resolved) + ",\"resolution\":\"NO_ACTION_REQUIRED\",\"note\":\"Attributed by replay\"}").getStatus()).isEqualTo(200);
+        assertThat(act(resolved, "resolve", "{\"rowVersion\":" + version(resolved) + ",\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded\","
+                + "\"externalRefundMethod\":\"OTHER_PROVIDER\",\"externalRefundReference\":\"FAKE-REFUND-02\"}").getStatus()).isEqualTo(200); // D-4 / K-E
         String ref = "pay_g3_vf2_" + SEQ.incrementAndGet();
         fakeEt.payment(ref, new VerifiedPayment("pay_g3_other2", ProviderPaymentStatus.SUCCEEDED, new Money(ET_AMOUNT, Currency.ETB), micros(Instant.now()), Map.of()));
         process(event(ref));
@@ -405,27 +406,27 @@ class UnattributedPaymentTest extends PaymentOutcomeTestBase {
         assertThatThrownBy(() -> jdbc.update("update billing_exception set payment_provider = 'FAKE_US' where id = ?", id)).hasMessageContaining("can't be changed");
     }
 
-    // ---- G3-D: funds handled externally needs the Stripe refund reference ----
+    // ---- G3-D, as structured by D-4 (register §109, §111): the refund evidence of a non-Stripe (fake) payment ----
 
     @Test
-    void resolvingAsHandledExternallyNeedsTheStripeRefundReferenceInTheAuditedNote() throws Exception {
+    void resolvingAsHandledExternallyNeedsStructuredRefundEvidenceInTheAudit() throws Exception {
         process(event(verified(micros(Instant.now()), Map.of())));
         String id = (String) onlyException(UNATTRIBUTED).get("id");
 
-        MockHttpServletResponse refused = act(id, "resolve", "{\"rowVersion\":" + version(id) + ",\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded in Stripe\"}");
-        assertThat(refused.getStatus()).isEqualTo(400);
-        assertThat(refused.getContentAsString()).contains("note");
+        MockHttpServletResponse refused = act(id, "resolve", "{\"rowVersion\":" + version(id) + ",\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded: re_3SyntheticRefund01\"}");
+        assertThat(refused.getStatus()).as("a reference in the note is not structured evidence").isEqualTo(400);
         assertThat(status(id)).isEqualTo("OPEN");
 
-        MockHttpServletResponse ok = act(id, "resolve", "{\"rowVersion\":" + version(id) + ",\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded in Stripe: re_3SyntheticRefund01\"}");
+        MockHttpServletResponse ok = act(id, "resolve", "{\"rowVersion\":" + version(id) + ",\"resolution\":\"FUNDS_HANDLED_EXTERNALLY\",\"note\":\"Refunded by the provider\","
+                + "\"externalRefundMethod\":\"OTHER_PROVIDER\",\"externalRefundReference\":\"FAKE-REFUND-01\"}");
         assertThat(ok.getStatus()).isEqualTo(200);
         assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'BILLING_EXCEPTION_RESOLVED' and target_id = ?", String.class, id))
-                .contains("stripeRefund=re_3SyntheticRefund01");
+                .contains("externalRefund=OTHER_PROVIDER reference=FAKE-REFUND-01");
         assertThat(count("select count(*) from refund_request")).as("no Agafari refund").isZero();
     }
 
     @Test
-    void theStripeRefundReferenceRuleAppliesOnlyToUnattributedPayments() throws Exception {
+    void theRefundEvidenceRuleAppliesOnlyToExceptionsWithARefundObligation() throws Exception {
         String ref = "pay_g3_vf3_" + SEQ.incrementAndGet();
         fakeEt.payment(ref, new VerifiedPayment("pay_g3_other3", ProviderPaymentStatus.SUCCEEDED, new Money(ET_AMOUNT, Currency.ETB), micros(Instant.now()), Map.of()));
         process(event(ref));

@@ -45,6 +45,12 @@ public class AdminBillingExceptionController {
         return ResponseEntity.ok(exceptions.history(id));
     }
 
+    /** AGF D-4 (register §109): the obligations a resolution must account for (read only). */
+    @GetMapping("/{id}/obligations")
+    public ResponseEntity<com.agafari.com.dto.response.BillingExceptionObligationsView> obligations(@PathVariable String id) {
+        return ResponseEntity.ok(exceptions.obligations(id));
+    }
+
     @GetMapping("/{id}")
     public ResponseEntity<BillingExceptionView> get(@PathVariable String id) {
         return ResponseEntity.ok(exceptions.get(id));

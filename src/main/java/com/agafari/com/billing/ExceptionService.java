@@ -49,8 +49,6 @@ public class ExceptionService {
     static final String ESCALATED = "BILLING_EXCEPTION_ESCALATED";
     static final String RESOLVED = "BILLING_EXCEPTION_RESOLVED";
     static final String EVENT_LINKED = "BILLING_EXCEPTION_EVENT_LINKED";
-    /** AGF gate 3 (G3-D): a Stripe refund ({@code re_…}) or payment-record refund ({@code pyr_…}) reference. */
-    static final java.util.regex.Pattern STRIPE_REFUND = java.util.regex.Pattern.compile("\\b((?:re|pyr)_[A-Za-z0-9]{8,})\\b");
     static final String REPLAYED = "BILLING_EXCEPTION_REPLAYED";
     static final String REJECTED = "BILLING_EXCEPTION_ACTION_REJECTED";
     static final String HANDED_BACK = "BILLING_EXCEPTION_HANDED_BACK";
@@ -76,9 +74,11 @@ public class ExceptionService {
     private final ObjectProvider<PaymentOutcomeService> outcomes;
     private final ExceptionSla sla;
     private final com.agafari.com.service.MonetizationClock clock;
+    private final ResolutionObligations obligations;
 
     public ExceptionService(JdbcTemplate jdbc, MonetizationLocks locks, AdminAuditService audit, PlatformTransactionManager transactions, ObjectMapper mapper,
-                            ObjectProvider<PaymentOutcomeService> outcomes, ExceptionSla sla, com.agafari.com.service.MonetizationClock clock) {
+                            ObjectProvider<PaymentOutcomeService> outcomes, ExceptionSla sla, com.agafari.com.service.MonetizationClock clock, ResolutionObligations obligations) {
+        this.obligations = obligations;
         this.sla = sla;
         this.clock = clock;
         this.jdbc = jdbc;
@@ -196,6 +196,14 @@ public class ExceptionService {
      * the restaurant lock; repeating it changes nothing new. Returns the exception's id, or null if the payment has none.
      */
     String handBackPayment(String paymentId, String reason, String detail) {
+        return handBackPayment(paymentId, reason, detail, null);
+    }
+
+    /**
+     * AGF D-4 (register §109, K-B): also writes the structured action on the payment ({@link CancellationHandBack}): the
+     * stable reason and the subscription it concerns, so an operator's obligation is never read from free text.
+     */
+    String handBackPayment(String paymentId, String reason, String detail, String subscriptionRef) {
         List<Map<String, Object>> rows = jdbc.queryForList("select id, status from billing_exception where payment_id = ? and code <> 'LEDGER_FACTS_MISMATCH' order by created_at for update",
                 paymentId);
         if (rows.isEmpty()) return null;
@@ -206,6 +214,8 @@ public class ExceptionService {
         } else {
             audit.success(PROVIDER_SUBSCRIPTION_HANDED_BACK, null, AdminAuditService.SYSTEM, TARGET, id, text);
         }
+        audit.success(CancellationHandBack.actionFor(reason), null, AdminAuditService.SYSTEM, CancellationHandBack.TARGET_PAYMENT, paymentId,
+                CancellationHandBack.detail(reason, subscriptionRef));
         org.slf4j.LoggerFactory.getLogger(ExceptionService.class).warn("event=billing.provider_subscription_handed_back exceptionId={} paymentId={} reason={}", id, paymentId, reason);
         return id;
     }
@@ -218,6 +228,8 @@ public class ExceptionService {
             if (jdbc.update("update billing_exception set status = 'OPEN', row_version = row_version + 1 where id = ? and status = 'AUTO_HANDLING'", id) == 1) {
                 audit.success(HANDED_BACK, null, AdminAuditService.SYSTEM, TARGET, id, "reason=" + reason + " refund=" + refundRequestId + " refundStatus=" + refundStatus
                         + " AUTO_HANDLING -> OPEN");
+                // AGF D-4 (K-B): the structured marker that this hand-back is a refund's, not a cancellation's
+                audit.success(ResolutionObligations.REFUND_HANDED_BACK, null, AdminAuditService.SYSTEM, TARGET, id, "refund=" + refundRequestId);
                 org.slf4j.LoggerFactory.getLogger(ExceptionService.class).warn("event=billing.refund_handed_back exceptionId={} refundId={} reason={}", id, refundRequestId, reason);
             }
         }
@@ -329,22 +341,159 @@ public class ExceptionService {
             throw new FieldValidationException(Map.of("resolution", "One of FUNDS_HANDLED_EXTERNALLY or NO_ACTION_REQUIRED"));
         }
         String note = text(request.note(), "note");
-        String detail = "-> RESOLVED " + request.resolution();
-        // AGF gate 3 (register §101, G3-D): an unattributable payment's money can only be returned in Stripe, outside Agafari;
-        // resolving it as handled externally needs that refund's reference in the audited note
-        if ("FUNDS_HANDLED_EXTERNALLY".equals(request.resolution()) && UnattributedPayments.UNATTRIBUTED.equals(codeOf(id))) {
-            java.util.regex.Matcher refund = STRIPE_REFUND.matcher(note);
-            if (!refund.find()) throw new FieldValidationException(Map.of("note", "Give the Stripe refund reference (re_…) of the money returned in Stripe"));
-            detail += " stripeRefund=" + refund.group(1);
-        }
+        String detail = "-> RESOLVED " + request.resolution() + evidence(id, request, adminId, adminEmail);
         return change(id, request, adminId, adminEmail, "resolve", REVIEWABLE, RESOLVED,
                 "status = 'RESOLVED', resolution = ?, resolution_note = ?, resolved_by = ?, resolved_at = now()", List.of(request.resolution(), note, adminId),
                 detail);
     }
 
-    private String codeOf(String id) {
-        if (!onPostgres()) return null;
-        return jdbc.queryForList("select code from billing_exception where id = ?", String.class, id).stream().findFirst().orElse(null);
+    // ---- AGF D-4 (register §107, §109): Stripe evidence for each obligation ----
+
+    static final java.util.regex.Pattern REFUND_ID = java.util.regex.Pattern.compile("^(re|pyr)_[A-Za-z0-9]{8,}$");
+    static final java.util.regex.Pattern SUBSCRIPTION_ID = java.util.regex.Pattern.compile("^sub_[A-Za-z0-9]{8,}$");
+    static final java.util.regex.Pattern INVOICE_ID = java.util.regex.Pattern.compile("^in_[A-Za-z0-9]{8,}$");
+    /** K-E (register §111): how a non-Stripe payment's money was returned. */
+    static final java.util.Set<String> EXTERNAL_REFUND_METHODS = java.util.Set.of("BANK_TRANSFER", "OTHER_PROVIDER");
+    private static final java.util.regex.Pattern EXTERNAL_REFERENCE = java.util.regex.Pattern.compile("^[A-Za-z0-9][A-Za-z0-9 ._:/#-]{1,99}$");
+    private static final java.util.regex.Pattern STRIPE_LIKE = java.util.regex.Pattern.compile("^(re|pyr|sub|in|pi|ch|cs|cus|evt)_.*");
+    private static final java.time.Duration CLOCK_TOLERANCE = java.time.Duration.ofMinutes(5);
+
+    /** The obligations an exception's resolution must account for, for the console (read only). */
+    public com.agafari.com.dto.response.BillingExceptionObligationsView obligations(String id) {
+        if (!onPostgres()) throw new NotFoundException("Exception not found");
+        load(id).orElseThrow(() -> new NotFoundException("Exception not found"));
+        ResolutionObligations.Obligations o = obligations.of(id);
+        return new com.agafari.com.dto.response.BillingExceptionObligationsView(o.paymentProvider(), o.refundEvidence(), o.refund().name(), o.refundSource(), o.refundInProgress(), o.refundedByAgafari(),
+                o.allowedRefundReasons(), o.expectedInvoice(), o.cancellation().name(), o.cancellationReasonCode(), o.expectedSubscription(), o.historicalHandBack(),
+                o.cancellationEvidenceAllowed(), o.allowedCancellationReasons(), ResolutionObligations.VERIFICATION_NOTE);
+    }
+
+    /**
+     * Validates the structured evidence against every open obligation and returns what the audit records. Each obligation is
+     * satisfied on its own: refund by the Stripe refund id, by Agafari's own succeeded refund, or by an allowed reason with
+     * its evidence (never for a refund that is due); cancellation by the cancelled subscription and its time where
+     * cancelling may be right, or by an allowed reason. While a refund is in progress nothing resolves. These are format
+     * and expected-subscription checks only: they don't prove the refund or cancellation happened (D4-E).
+     */
+    private String evidence(String id, BillingExceptionActionRequest r, String adminId, String adminEmail) {
+        if (!onPostgres()) return "";
+        ResolutionObligations.Obligations o = obligations.of(id);
+        if (o.refundInProgress()) {
+            throw rejected(adminId, LogMasking.maskEmail(adminEmail), id, "resolve:refund_in_progress", HttpStatus.CONFLICT, BillingExceptionRefusedException.REFUND_IN_PROGRESS,
+                    "A refund for this payment is still in progress. Resolve it once the refund has finished.");
+        }
+        Map<String, String> errors = new java.util.LinkedHashMap<>();
+        StringBuilder audit = new StringBuilder();
+        boolean external = false;
+
+        // the refund side
+        String refundRef = blankToNull(r.stripeRefundRef()), refundReason = blankToNull(r.refundReason()), invoice = blankToNull(r.stripeInvoiceRef());
+        String method = blankToNull(r.externalRefundMethod()), reference = r.externalRefundReference() == null ? null : r.externalRefundReference().strip();
+        if (reference != null && reference.isEmpty()) reference = "";
+        boolean externalGiven = method != null || reference != null;
+        if (refundRef != null && !REFUND_ID.matcher(refundRef).matches()) errors.put("stripeRefundRef", "A Stripe refund id starts with re_ or pyr_ (a subscription id is not a refund)");
+        if (invoice != null && !INVOICE_ID.matcher(invoice).matches()) errors.put("stripeInvoiceRef", "A Stripe invoice id starts with in_");
+        String evidenceField = o.stripe() ? "stripeRefundRef" : "externalRefundReference";
+        if (o.refund() == ResolutionObligations.Refund.NONE) {
+            if (refundRef != null || refundReason != null || invoice != null || externalGiven) errors.put(evidenceField, "This exception has no refund to account for");
+        } else if (o.stripe() && externalGiven) {
+            errors.put("externalRefundMethod", "This is a Stripe payment: give the Stripe refund id");
+        } else if (!o.stripe() && refundRef != null) {
+            errors.put("stripeRefundRef", "This payment is not a Stripe payment (" + o.paymentProvider() + "): give the refund method and its reference");
+        } else if ((refundRef != null || externalGiven) && refundReason != null) {
+            errors.put("refundReason", "Give either the refund evidence or a reason, not both");
+        } else if (refundRef != null) {
+            external = true;
+            audit.append(" stripeRefund=").append(refundRef);
+        } else if (externalGiven) {
+            if (method == null || !EXTERNAL_REFUND_METHODS.contains(method)) errors.put("externalRefundMethod", "One of " + new java.util.TreeSet<>(EXTERNAL_REFUND_METHODS));
+            if (reference == null || reference.isEmpty() || !EXTERNAL_REFERENCE.matcher(reference).matches()) {
+                errors.put("externalRefundReference", "The bank or provider reference of the refund (2–100 characters)");
+            } else if (STRIPE_LIKE.matcher(reference).matches()) {
+                errors.put("externalRefundReference", "Not a Stripe id: give the bank or provider's own reference");
+            }
+            external = true;
+            audit.append(" externalRefund=").append(method).append(" reference=").append(reference);
+        } else if (refundReason == null) {
+            errors.put(evidenceField, (o.stripe() ? "This exception needs the Stripe refund id of the money returned" : "This exception needs the refund method and its reference")
+                    + ", or an allowed reason: " + o.allowedRefundReasons());
+        } else if (!o.allowedRefundReasons().contains(refundReason)) {
+            errors.put("refundReason", "Not allowed here" + (o.refund() == ResolutionObligations.Refund.DUE ? ": the refund is due" : "") + "; allowed: " + o.allowedRefundReasons());
+        } else {
+            switch (ResolutionObligations.RefundReason.valueOf(refundReason)) {
+                case ATTRIBUTED_BY_REPLAY -> {
+                    if (!obligations.chargeRecorded(o.paymentRef())) errors.put("refundReason", "No verified charge is recorded for this payment: replay it first, or refund it");
+                    else if (invoice != null && !invoice.equals(o.paymentRef())) errors.put("stripeInvoiceRef", "Not this payment's invoice");
+                }
+                case CHARGE_CONFIRMED_VALID -> {
+                    if (invoice == null) errors.put("stripeInvoiceRef", "Give the held charge's Stripe invoice id");
+                    else if (!invoice.equals(o.expectedInvoice())) errors.put("stripeInvoiceRef", "Not the held charge's invoice");
+                }
+                case REFUNDED_BY_AGAFARI -> {
+                    // allowed only when Agafari's own refund request succeeded (the allowed list)
+                }
+            }
+            audit.append(" refundReason=").append(refundReason);
+            if (invoice != null) audit.append(" stripeInvoice=").append(invoice);
+        }
+
+        // the cancellation side
+        String subscription = blankToNull(r.stripeSubscriptionRef()), cancelledAt = blankToNull(r.cancelledAt()), cancelReason = blankToNull(r.cancellationReason());
+        if (subscription != null && !SUBSCRIPTION_ID.matcher(subscription).matches()) errors.put("stripeSubscriptionRef", "A Stripe subscription id starts with sub_");
+        if (o.cancellation() == ResolutionObligations.Cancellation.NONE) {
+            if (subscription != null || cancelledAt != null || cancelReason != null) errors.put("stripeSubscriptionRef", "This exception has no subscription to account for");
+        } else if (cancelReason == null) {
+            if (!o.cancellationEvidenceAllowed()) {
+                errors.put("stripeSubscriptionRef", "Cancelling is not permitted here (" + o.cancellationReasonCode() + "); allowed: " + o.allowedCancellationReasons());
+            } else if (subscription == null || cancelledAt == null) {
+                errors.put("stripeSubscriptionRef", "Give the cancelled Stripe subscription id and when it was cancelled, or an allowed reason: " + o.allowedCancellationReasons());
+            } else {
+                java.time.Instant at = instantOrNull(cancelledAt);
+                if (at == null) errors.put("cancelledAt", "An ISO-8601 time, for example 2026-11-28T10:15:00Z");
+                else if (at.isAfter(clock.now().plus(CLOCK_TOLERANCE))) errors.put("cancelledAt", "The cancellation time can't be in the future");
+                if (o.expectedSubscription() != null && !o.expectedSubscription().equals(subscription)) errors.put("stripeSubscriptionRef", "Not the subscription this exception concerns");
+                external = true;
+                audit.append(" stripeSubscription=").append(subscription).append(" cancelledAt=").append(cancelledAt);
+            }
+        } else if (!o.allowedCancellationReasons().contains(cancelReason)) {
+            errors.put("cancellationReason", "Not allowed here; allowed: " + o.allowedCancellationReasons());
+        } else {
+            if (cancelledAt != null) errors.put("cancelledAt", "A cancellation time is only for a cancellation made");
+            ResolutionObligations.CancellationReason reason = ResolutionObligations.CancellationReason.valueOf(cancelReason);
+            boolean needsSubscription = reason == ResolutionObligations.CancellationReason.SUBSCRIPTION_ALREADY_ENDED
+                    || reason == ResolutionObligations.CancellationReason.CANCELLATION_NOT_PERMITTED && o.expectedSubscription() != null;
+            if (needsSubscription && subscription == null) errors.put("stripeSubscriptionRef", "Give the Stripe subscription id you checked");
+            if (subscription != null && o.expectedSubscription() != null && !o.expectedSubscription().equals(subscription)) {
+                errors.put("stripeSubscriptionRef", "Not the subscription this exception concerns");
+            }
+            audit.append(" cancellationReason=").append(cancelReason);
+            if (subscription != null) audit.append(" stripeSubscription=").append(subscription);
+        }
+
+        if (o.any()) {
+            if (external && !"FUNDS_HANDLED_EXTERNALLY".equals(r.resolution())) errors.putIfAbsent("resolution", "Something was done in Stripe: resolve as FUNDS_HANDLED_EXTERNALLY");
+            if (!external && "FUNDS_HANDLED_EXTERNALLY".equals(r.resolution())) errors.putIfAbsent("resolution", "Nothing was done in Stripe: resolve as NO_ACTION_REQUIRED with its reason");
+        }
+        if (!errors.isEmpty()) throw new FieldValidationException(errors);
+        if (!o.any()) return "";
+        StringBuilder detail = new StringBuilder(" obligations=").append(o.summary()).append(" paymentProvider=").append(o.paymentProvider() == null ? "unknown" : o.paymentProvider())
+                .append(audit);
+        if (o.cancellation() != ResolutionObligations.Cancellation.NONE) detail.append(" expectedSubscription=").append(o.expectedSubscription() == null ? "unknown" : o.expectedSubscription());
+        if (o.historicalHandBack()) detail.append(" historicalHandBack=manualReview");
+        detail.append(" formatChecksOnly=verifyInStripe");
+        return detail.toString();
+    }
+
+    private static String blankToNull(String v) {
+        return v == null || v.isBlank() ? null : v.strip();
+    }
+
+    private static java.time.Instant instantOrNull(String v) {
+        try {
+            return java.time.Instant.parse(v);
+        } catch (java.time.format.DateTimeParseException e) {
+            return null;
+        }
     }
 
     /**

@@ -16,6 +16,8 @@ import org.springframework.test.web.servlet.ResultActions;
 import java.sql.Timestamp;
 import java.time.Duration;
 import java.time.Instant;
+import java.time.LocalDate;
+import java.time.ZoneOffset;
 import java.util.UUID;
 
 import static com.agafari.com.grandfathering.GrandfatheringFixtures.manual;
@@ -226,15 +228,19 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
         Tenant t = restaurant("gf-q12", "UTC");
         manual(jdbc, t.businessId(), "MODEL_3", 1, null, Instant.now().minus(Duration.ofDays(1)), admin.getId());
         disableModel3(2);
-        setTransitionTo(t, "2026-12-31").andExpect(status().isOk());
+        // Deterministic fixture relative to today (UTC restaurant): a future transition date, and a future period end before it.
+        LocalDate today = LocalDate.now(ZoneOffset.UTC);
+        LocalDate transition = today.plusDays(60);
+        setTransitionTo(t, transition.toString()).andExpect(status().isOk());
 
-        String earlier = "2026-12-01T00:00:00Z"; // D-M6-2
+        String earlier = today.plusDays(30).atStartOfDay(ZoneOffset.UTC).toInstant().toString(); // D-M6-2: earlier than the transition date
         patchSubscription(t, "{\"periodEnd\":\"" + earlier + "\",\"rowVersion\":" + rowVersion(t) + "}").andExpect(status().isOk())
                 .andExpect(jsonPath("$.grandfathering.untilSource").value("PERIOD_END"))
                 .andExpect(jsonPath("$.grandfathering.until").value(earlier));
         assertThat(transitionDate(t)).isNull();
+        String transitionInstant = transition.plusDays(1).atStartOfDay(ZoneOffset.UTC).toInstant().toString(); // the end of the restaurant-local day
         assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'SUBSCRIPTION_UPDATED' order by occurred_at desc limit 1",
-                String.class)).contains("transitionDate 2027-01-01T00:00:00Z -> cleared").contains("periodEnd null -> " + earlier);
+                String.class)).contains("transitionDate " + transitionInstant + " -> cleared").contains("periodEnd null -> " + earlier);
     }
 
     @Test

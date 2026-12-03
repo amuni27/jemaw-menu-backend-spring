@@ -23,6 +23,7 @@ import java.time.Duration;
 import java.time.Instant;
 import java.time.LocalDate;
 import java.time.ZoneId;
+import java.time.ZoneOffset;
 import java.util.List;
 import java.util.UUID;
 import java.util.concurrent.ExecutorService;
@@ -225,11 +226,15 @@ class AdDeliveryTest extends AbstractIntegrationTest {
         Tenant addis = restaurant("ads-addis", "MODEL_2");
         jdbc.update("update business set time_zone = 'America/Chicago' where id = ?", chicago.businessId());
         jdbc.update("update business set time_zone = 'Africa/Addis_Ababa' where id = ?", addis.businessId());
-        clock.setOffset(Duration.between(Instant.now(), Instant.parse("2026-11-03T03:00:00Z"))); // Chicago Nov 2 21:00, Addis Nov 3 06:00
+        // Deterministic fixture inside the report's 30-day window (real UTC date): 03:00 UTC yesterday is still the day before
+        // in Chicago (21:00 or 22:00) and already yesterday in Addis Ababa (06:00).
+        LocalDate addisDay = LocalDate.now(ZoneOffset.UTC).minusDays(1);
+        String chicagoDate = addisDay.minusDays(1).toString(), addisDate = addisDay.toString();
+        clock.setOffset(Duration.between(Instant.now(), addisDay.atTime(3, 0).toInstant(ZoneOffset.UTC)));
         menu(chicago);
         menu(addis);
-        assertThat(jdbc.queryForObject("select view_date::text from ad_impression_daily where business_id = ?", String.class, chicago.businessId())).isEqualTo("2026-11-02");
-        assertThat(jdbc.queryForObject("select view_date::text from ad_impression_daily where business_id = ?", String.class, addis.businessId())).isEqualTo("2026-11-03");
+        assertThat(jdbc.queryForObject("select view_date::text from ad_impression_daily where business_id = ?", String.class, chicago.businessId())).isEqualTo(chicagoDate);
+        assertThat(jdbc.queryForObject("select view_date::text from ad_impression_daily where business_id = ?", String.class, addis.businessId())).isEqualTo(addisDate);
 
         ExecutorService pool = Executors.newFixedThreadPool(8);
         try {
@@ -246,7 +251,7 @@ class AdDeliveryTest extends AbstractIntegrationTest {
         String report = mockMvc.perform(get("/api/admin/ads/{id}/impressions", id).header("Authorization", bearer)).andExpect(status().isOk())
                 .andReturn().getResponse().getContentAsString();
         assertThat(((Number) JsonPath.read(report, "$.total")).longValue()).isEqualTo(22);
-        assertThat(JsonPath.<List<String>>read(report, "$.days[*].date")).containsExactly("2026-11-02", "2026-11-03");
+        assertThat(JsonPath.<List<String>>read(report, "$.days[*].date")).containsExactly(chicagoDate, addisDate);
         assertThat(JsonPath.<List<Integer>>read(report, "$.days[*].served")).containsExactly(1, 21);
         assertThat(JsonPath.<List<String>>read(report, "$.restaurants[*].businessId")).containsExactly(addis.businessId(), chicago.businessId());
     }

@@ -205,6 +205,23 @@ public class GrandfatheringService {
         return count == null ? 0 : count;
     }
 
+    /**
+     * AGF SUB-R5-04-B (AD-13; PO P1): the subscription is grandfathered under the current configuration and transitions are on,
+     * so its provider must not renew it. With the flag off, grandfathering stays information only and nothing stops renewing.
+     */
+    public boolean renewalStopped(String subscriptionId) {
+        if (!enabled) return false;
+        MonetizationConfig config = configs.findTopByOrderByVersionDesc().orElse(null);
+        return subscriptions.findById(subscriptionId).map(s -> assess(s, config).grandfathered()).orElse(false);
+    }
+
+    /** AGF SUB-R5-04-B: ends a due grandfathered subscription when the caller already holds the configuration and restaurant locks. */
+    public boolean endDueHoldingLocks(String subscriptionId, String via) {
+        if (!enabled) return false;
+        MonetizationConfig config = configs.findTopByOrderByVersionDesc().orElse(null);
+        return subscriptions.findById(subscriptionId).map(s -> end(s, config, via)).orElse(false);
+    }
+
     private boolean endWithinLocks(String subscriptionId, String businessId) {
         locks.configShared();
         locks.restaurant(businessId);

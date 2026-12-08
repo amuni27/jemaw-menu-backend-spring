@@ -153,7 +153,9 @@ public class ScheduledChangeService {
                 jdbc.update("insert into scheduled_change (id, business_id, from_subscription_id, kind, target_plan_code, target_price_id, effective_at, status) values (?, ?, ?, ?, ?, ?, ?, 'PENDING')",
                         id, businessId, current.getId(), kind, targetCode, targetPrice, Timestamp.from(effectiveAt));
                 audit.success(REQUESTED, ownerId, actor, TARGET, id, kind + " target=" + targetCode + " effectiveAt=" + effectiveAt);
-                if (CANCEL.equals(kind) || (open != null && CANCEL.equals(open.getKind()))) syncProviderCancellation(current.getId());
+                // AGF SUB-R5-04-B (PO P3): a downgrade (to Free with Ads) also stops the provider's renewal, so every change re-syncs;
+                // the job reads the intent itself and makes no call when the provider is already right
+                syncProviderCancellation(current.getId());
                 return new ScheduledChangeResponse(id, kind, targetCode, effectiveAt, "PENDING");
             });
         } catch (ScheduledChangeRefusedException e) {
@@ -239,7 +241,7 @@ public class ScheduledChangeService {
                 jdbc.update("update scheduled_change set status = 'CANCELLED' where id = ? and status in ('PENDING', 'AWAITING_PAYMENT')", open.getId());
                 audit.success(CANCELLED, ownerId, actor, TARGET, open.getId(), open.getKind());
                 release(open.getId(), "cancelled by the owner");
-                if (CANCEL.equals(open.getKind())) syncProviderCancellation(open.getFromSubscriptionId());
+                syncProviderCancellation(open.getFromSubscriptionId()); // AGF SUB-R5-04-B: any kind
             });
         } catch (ScheduledChangeRefusedException e) {
             audit.failure(REJECTED, ownerId, actor, TARGET, businessId, "cancel_pending");
@@ -310,7 +312,7 @@ public class ScheduledChangeService {
             }
             audit.success(INVALIDATED, adminId, actor, TARGET, id, change.get("kind") + " reason=period_end_changed periodEnd " + before + " -> " + after);
             release(id, "invalidated by a period change");
-            if (CANCEL.equals(change.get("kind"))) syncProviderCancellation(subscriptionId);
+            syncProviderCancellation(subscriptionId); // AGF SUB-R5-04-B: any kind
         }
     }
 }

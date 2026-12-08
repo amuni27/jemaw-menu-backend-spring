@@ -11,6 +11,7 @@ import com.agafari.com.jobs.PermanentJobException;
 import com.agafari.com.jobs.ProviderCallGuard;
 import com.agafari.com.jobs.TransientJobException;
 import com.agafari.com.security.AdminAuditService;
+import com.agafari.com.service.GrandfatheringService;
 import com.agafari.com.service.MonetizationClock;
 import com.agafari.com.service.MonetizationLocks;
 import com.agafari.com.subscription.HeldFunding;
@@ -40,6 +41,11 @@ import java.util.UUID;
  * never set). A failed proof is an audited finding, never a call. Resume never runs once the period has ended. The change
  * itself prorates, invoices, charges and refunds nothing. After it, the intent is read again: if the owner changed their
  * mind meanwhile, another run is queued.
+ *
+ * <p>AGF SUB-R5-04-B (AD-13; PO P1–P3): three local reasons stop renewal, in this order of precedence: the owner's pending
+ * cancellation, the owner's pending downgrade to a free plan (Stripe renewal prevention only; the downgrade itself still
+ * applies locally), and a discontinued model while transitions are on. With none, Agafari clears only a scheduled end it set
+ * itself; an owner's cancellation or downgrade keeps the intent, and an end set outside Agafari is never cleared.
  */
 @Slf4j
 @Component
@@ -49,6 +55,8 @@ public class ProviderCancellationSyncHandler implements JobHandler<ProviderCance
     static final String SET = "PROVIDER_CANCELLATION_SET";
     static final String NOT_SYNCED = "PROVIDER_CANCELLATION_NOT_SYNCED";
     private static final String TARGET = "PROVIDER_SUBSCRIPTION";
+    /** Why Agafari wants the subscription to stop renewing (audited with every change). */
+    static final String OWNER_CANCEL = "OWNER_CANCEL", FREE_DOWNGRADE = "FREE_DOWNGRADE", DISCONTINUED = "DISCONTINUED";
 
     public record Payload(String subscriptionId, String requestId) {
     }
@@ -64,9 +72,12 @@ public class ProviderCancellationSyncHandler implements JobHandler<ProviderCance
     private final AdminAuditService audit;
     private final MonetizationClock clock;
     private final TransactionTemplate transaction;
+    private final GrandfatheringService grandfathering;
 
     public ProviderCancellationSyncHandler(JdbcTemplate jdbc, BillingStrategyRegistry registry, HeldFunding billingGate, JobQueue jobs, MonetizationLocks locks,
-                                           AdminAuditService audit, MonetizationClock clock, PlatformTransactionManager transactions) {
+                                           AdminAuditService audit, MonetizationClock clock, PlatformTransactionManager transactions,
+                                           GrandfatheringService grandfathering) {
+        this.grandfathering = grandfathering;
         this.jdbc = jdbc;
         this.registry = registry;
         this.billingGate = billingGate;
@@ -110,7 +121,8 @@ public class ProviderCancellationSyncHandler implements JobHandler<ProviderCance
         ProviderCallGuard.assertNoTransaction();
         Row row = load(payload.subscriptionId());
         if (row == null) throw new PermanentJobException("No PROVIDER subscription " + payload.subscriptionId(), null);
-        boolean cancel = intent(row.id());
+        String reason = stopReason(row.id());
+        boolean cancel = reason != null;
         BillingStrategy strategy = billingGate.billingActive(row.businessId()) ? registry.forProvider(row.provider()).orElse(null) : null;
         if (strategy == null) throw new PermanentJobException("Billing isn't active for provider " + row.provider() + "; subscription " + row.id() + " is left as it is", null);
         PaymentProviderClient client = strategy.client();
@@ -145,8 +157,9 @@ public class ProviderCancellationSyncHandler implements JobHandler<ProviderCance
         }
         transaction.executeWithoutResult(s -> {
             locks.restaurant(row.businessId());
-            audit.success(SET, null, AdminAuditService.SYSTEM, TARGET, row.ref(), "cancelAtPeriodEnd=" + after.cancelAtPeriodEnd() + " subscription=" + row.id());
-            if (intent(row.id()) != after.cancelAtPeriodEnd()) request(row.id()); // the owner changed their mind meanwhile
+            audit.success(SET, null, AdminAuditService.SYSTEM, TARGET, row.ref(), "cancelAtPeriodEnd=" + after.cancelAtPeriodEnd() + " subscription=" + row.id()
+                    + " reason=" + (reason == null ? "NONE" : reason));
+            if ((stopReason(row.id()) != null) != after.cancelAtPeriodEnd()) request(row.id()); // the intent changed meanwhile
         });
         log.info("event=billing.provider_cancellation_set subscriptionId={} cancelAtPeriodEnd={}", row.id(), after.cancelAtPeriodEnd());
     }
@@ -184,9 +197,15 @@ public class ProviderCancellationSyncHandler implements JobHandler<ProviderCance
         return !details.isEmpty() && details.get(0) != null && details.get(0).startsWith("cancelAtPeriodEnd=true");
     }
 
-    private boolean intent(String subscriptionId) {
-        return jdbc.queryForObject("select exists (select 1 from scheduled_change where from_subscription_id = ? and kind = 'CANCEL' and status = 'PENDING')", Boolean.class,
-                subscriptionId);
+    /** Null when the subscription should keep renewing; otherwise the first local reason it shouldn't. Read at run time. */
+    private String stopReason(String subscriptionId) {
+        if (jdbc.queryForObject("select exists (select 1 from scheduled_change where from_subscription_id = ? and kind = 'CANCEL' and status = 'PENDING')", Boolean.class,
+                subscriptionId)) return OWNER_CANCEL;
+        // PO P3: an existing downgrade to a free plan, only to prevent the provider's renewal; eligibility and the local change are unchanged
+        if (jdbc.queryForObject("select exists (select 1 from scheduled_change c join subscription_plan p on p.code = c.target_plan_code where c.from_subscription_id = ? "
+                + "and c.kind = 'DOWNGRADE' and c.status = 'PENDING' and c.target_price_id is null and not p.paid)", Boolean.class, subscriptionId)) return FREE_DOWNGRADE;
+        if (grandfathering.renewalStopped(subscriptionId)) return DISCONTINUED; // PO P1: only with transitions on
+        return null;
     }
 
     private Row load(String subscriptionId) {

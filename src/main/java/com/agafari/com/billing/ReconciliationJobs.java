@@ -51,10 +51,12 @@ public final class ReconciliationJobs {
 
         private final ReconciliationService reconciliation;
         private final MonetizationClock clock;
+        private final DiscontinuedRenewalSweepHandler discontinued; // AGF SUB-R5-04-B: a missed or failed sweep converges daily
 
-        public Daily(ReconciliationService reconciliation, MonetizationClock clock) {
+        public Daily(ReconciliationService reconciliation, MonetizationClock clock, DiscontinuedRenewalSweepHandler discontinued) {
             this.reconciliation = reconciliation;
             this.clock = clock;
+            this.discontinued = discontinued;
         }
 
         @Override
@@ -70,6 +72,7 @@ public final class ReconciliationJobs {
         @Override
         public void handle(Payload payload) {
             reconciliation.daily(clock.now());
+            discontinued.sweep();
         }
     }
 }

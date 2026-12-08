@@ -153,6 +153,18 @@ public class RenewalNotices {
         outbox.add(businessId, NotificationKind.PLAN_ENDED_REFUND, "payment:" + paymentId, data);
     }
 
+    /**
+     * AGF SUB-R5-04-B (AD-13): a discontinued plan ended at its paid-through date, with the existing "plan ended" notice and
+     * its key, so a restaurant gets it once whichever path ended the row. In the outcome's transaction.
+     */
+    public void planEnded(String businessId, String subscriptionId, String planCode, Instant endedAt) {
+        Map<String, Object> data = new LinkedHashMap<>();
+        data.put("planCode", planCode);
+        data.put("endedAt", endedAt == null ? null : endedAt.toString());
+        data.put("timeZone", zoneName(timeZoneOf(businessId)));
+        outbox.add(businessId, NotificationKind.EXPIRY_NOTICE, "ended:" + subscriptionId, data);
+    }
+
     private Object timeZoneOf(String businessId) {
         List<String> zones = jdbc.queryForList("select time_zone from business where id = ?", String.class, businessId);
         return zones.isEmpty() ? null : zones.get(0);

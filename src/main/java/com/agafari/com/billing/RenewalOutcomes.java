@@ -69,6 +69,8 @@ public class RenewalOutcomes {
     static final String DELETION_RECORDED = "PROVIDER_SUBSCRIPTION_DELETION_RECORDED";
     /** AGF SUB-R5-04-A: the provider ended a subscription at the period end the owner's cancellation chose. */
     static final String ENDED_AS_CANCELLED = "PROVIDER_SUBSCRIPTION_ENDED_AS_CANCELLED";
+    static final String ENDED_AS_DOWNGRADED = "PROVIDER_SUBSCRIPTION_ENDED_AS_DOWNGRADED"; // AGF SUB-R5-04-B (PO P3)
+    static final String ENDED_AS_DISCONTINUED = "PROVIDER_SUBSCRIPTION_ENDED_AS_DISCONTINUED"; // AGF SUB-R5-04-B (AD-13)
     private static final String TARGET_PROVIDER_SUBSCRIPTION = "PROVIDER_SUBSCRIPTION";
     private static final Duration INTERVAL_TOLERANCE = Duration.ofDays(1);
     private static final int MAX_ERROR = 1000;
@@ -105,12 +107,15 @@ public class RenewalOutcomes {
     private final JobQueue jobs; // AGF SUB-R5-03-C: the paid-after-expiry cancel
     private final RenewalNotices notices; // AGF SUB-R5-03-D; null: no owner notices
     private final com.agafari.com.service.ScheduledChangeService scheduledChanges; // AGF SUB-R5-04-A: the owner's cancellation at period end
+    private final com.agafari.com.service.GrandfatheringService grandfathering; // AGF SUB-R5-04-B: a discontinued model at period end
 
     public RenewalOutcomes(JdbcTemplate jdbc, MonetizationLocks locks, SubscriptionLifecycle lifecycle, BusinessSubscriptionRepository subscriptions, MonetizationClock clock,
                            PlatformTransactionManager transactions, AdminAuditService audit, ExceptionService exceptions, RefundService refunds, InboxService inbox,
                            JobQueue jobs, @org.springframework.context.annotation.Lazy RenewalNotices notices,
-                           @org.springframework.context.annotation.Lazy com.agafari.com.service.ScheduledChangeService scheduledChanges) {
+                           @org.springframework.context.annotation.Lazy com.agafari.com.service.ScheduledChangeService scheduledChanges,
+                           @org.springframework.context.annotation.Lazy com.agafari.com.service.GrandfatheringService grandfathering) {
         this.scheduledChanges = scheduledChanges;
+        this.grandfathering = grandfathering;
         this.jobs = jobs;
         this.notices = notices;
         this.jdbc = jdbc;
@@ -343,6 +348,8 @@ public class RenewalOutcomes {
         if (row == null) return finish(e, "QUARANTINED", RenewalOutcome.UNKNOWN_SUBSCRIPTION, PaymentOutcomeService.Result.QUARANTINED);
         if (!row.isCurrent()) {
             audit.success(DELETION_RECORDED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, snap.subscriptionRef(), "the Agafari subscription had already ended");
+            // AGF SUB-R5-04-B: the daily grandfathering end came first; the owner's "plan ended" notice is still due (same key: once)
+            if ("GRANDFATHERED_END".equals(row.getEndedReason()) && notices != null) notices.planEnded(businessId, row.getId(), row.getPlanCode(), row.getEndedAt());
             return finish(e, "IGNORED", "the subscription has already ended", PaymentOutcomeService.Result.PROCESSED);
         }
         if (!Objects.equals(storedCustomer(businessId, strategy.provider()), snap.customerRef())) {
@@ -366,6 +373,25 @@ public class RenewalOutcomes {
             if (!scheduledChanges.apply(changeId)) throw new TransientJobException("The provider ended the subscription at the owner's cancellation; the change applies first", null);
             audit.success(ENDED_AS_CANCELLED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, snap.subscriptionRef(), "subscription=" + row.getId() + " change=" + changeId);
             return finish(e, "PROCESSED", "the owner's cancellation at the period end", PaymentOutcomeService.Result.PROCESSED);
+        }
+        // AGF SUB-R5-04-B (PO P3): the owner's downgrade to a free plan was due; the approved local downgrade applies, unchanged
+        List<String> downgrade = jdbc.queryForList("select c.id from scheduled_change c join subscription_plan p on p.code = c.target_plan_code where c.from_subscription_id = ? "
+                + "and c.kind = 'DOWNGRADE' and c.status = 'PENDING' and c.target_price_id is null and not p.paid and c.effective_at <= ?", String.class, row.getId(),
+                java.sql.Timestamp.from(ended));
+        if (!downgrade.isEmpty()) {
+            if (!scheduledChanges.apply(downgrade.get(0))) throw new TransientJobException("The provider ended the subscription at the owner's downgrade; the change applies first", null);
+            audit.success(ENDED_AS_DOWNGRADED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, snap.subscriptionRef(), "subscription=" + row.getId() + " change=" + downgrade.get(0));
+            return finish(e, "PROCESSED", "the owner's downgrade at the period end", PaymentOutcomeService.Result.PROCESSED);
+        }
+        // AGF SUB-R5-04-B (AD-13; PO P1): a discontinued model (transitions on) ends at its paid-through date as grandfathered,
+        // through the grandfathering rule's own end and audit; never as a failed payment
+        if (grandfathering != null && grandfathering.renewalStopped(row.getId()) && row.getPeriodEnd() != null && !ended.isBefore(row.getPeriodEnd())) {
+            if (!grandfathering.endDueHoldingLocks(row.getId(), "provider_deletion")) {
+                throw new TransientJobException("The provider ended a discontinued subscription before its grandfathering end is due; it waits", null);
+            }
+            audit.success(ENDED_AS_DISCONTINUED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, snap.subscriptionRef(), "subscription=" + row.getId());
+            if (notices != null) notices.planEnded(businessId, row.getId(), row.getPlanCode(), row.getPeriodEnd());
+            return finish(e, "PROCESSED", "a discontinued plan ended at its paid-through date", PaymentOutcomeService.Result.PROCESSED);
         }
         // retries exhausted on an unpaid period (D-R2): PAST_DUE, then ended at the earlier of the deletion and the grace end (D-R3)
         if (LifecycleStatus.of(row.getStatus()) == LifecycleStatus.ACTIVE) lifecycle.markPastDue(row.getId(), row.getPeriodEnd(), now);

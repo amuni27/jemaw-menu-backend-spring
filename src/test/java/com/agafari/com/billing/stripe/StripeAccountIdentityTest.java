@@ -165,7 +165,7 @@ class StripeAccountIdentityTest {
             assertThat(guard).as(method.lines().filter(l -> l.contains("protected ")).findFirst().orElse("?")).isPositive().isLessThan(firstCall);
             checked++;
         }
-        assertThat(checked).as("every operation that calls Stripe directly (SUB-R5-07 adds the refund re-fetch, SUB-R5-06 the event listing)").isEqualTo(11);
+        assertThat(checked).as("every operation that calls Stripe directly (SUB-R5-07 adds the refund re-fetch, SUB-R5-06 the event listing, SUB-R5-04-A the cancellation re-fetch and change)").isEqualTo(13);
         // AGF SUB-R5-05: the refund lookup reaches Stripe only through helpers; its account check comes first too
         String lookup = source.substring(source.indexOf("protected Optional<ProviderRefund> doFindRefund"));
         lookup = lookup.substring(0, lookup.indexOf("\n    }\n"));

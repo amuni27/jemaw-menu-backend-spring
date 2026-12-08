@@ -107,6 +107,28 @@ public abstract class GuardedProviderClient implements PaymentProviderClient {
         throw new UnsupportedOperationException("This provider can't report a subscription's state");
     }
 
+    /** AGF SUB-R5-04-A. */
+    @Override
+    public final ProviderCancellation periodEndCancellation(String subscriptionRef) {
+        ProviderCallGuard.assertNoTransaction();
+        return doPeriodEndCancellation(subscriptionRef);
+    }
+
+    /** AGF SUB-R5-04-A. */
+    @Override
+    public final ProviderCancellation setCancelAtPeriodEnd(String subscriptionRef, boolean cancel, String idempotencyKey) {
+        ProviderCallGuard.assertNoTransaction();
+        return doSetCancelAtPeriodEnd(subscriptionRef, cancel, idempotencyKey);
+    }
+
+    protected ProviderCancellation doPeriodEndCancellation(String subscriptionRef) {
+        throw new UnsupportedOperationException("This provider can't schedule a subscription's end");
+    }
+
+    protected ProviderCancellation doSetCancelAtPeriodEnd(String subscriptionRef, boolean cancel, String idempotencyKey) {
+        throw new UnsupportedOperationException("This provider can't schedule a subscription's end");
+    }
+
     /** AGF SUB-R5-03-E. */
     @Override
     public final ProviderPortalSession createPortalSession(String customerRef) {

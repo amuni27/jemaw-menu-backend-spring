@@ -395,6 +395,20 @@ public final class FakeProviderClient extends GuardedProviderClient {
         return com.agafari.com.billing.port.SubscriptionCancelResult.ALREADY_CANCELLED;
     }
 
+    /** AGF SUB-R5-04-A: unscripted, an active subscription with no scheduled end; the change is recorded and echoed. */
+    public final java.util.List<String> cancelAtPeriodEndChanges = new java.util.concurrent.CopyOnWriteArrayList<>();
+
+    @Override
+    protected com.agafari.com.billing.port.ProviderCancellation doPeriodEndCancellation(String subscriptionRef) {
+        return new com.agafari.com.billing.port.ProviderCancellation(subscriptionRef, null, com.agafari.com.billing.port.ProviderSubscriptionState.Status.ACTIVE, false, null, null, false);
+    }
+
+    @Override
+    protected com.agafari.com.billing.port.ProviderCancellation doSetCancelAtPeriodEnd(String subscriptionRef, boolean cancel, String idempotencyKey) {
+        cancelAtPeriodEndChanges.add(subscriptionRef + ":" + cancel);
+        return new com.agafari.com.billing.port.ProviderCancellation(subscriptionRef, null, com.agafari.com.billing.port.ProviderSubscriptionState.Status.ACTIVE, cancel, null, null, false);
+    }
+
     @Override
     protected ProviderCapabilities doCapabilities() {
         return capabilities;

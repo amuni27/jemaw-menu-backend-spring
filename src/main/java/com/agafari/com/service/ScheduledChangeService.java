@@ -67,21 +67,25 @@ public class ScheduledChangeService {
     private final TransactionTemplate transaction;
     private volatile boolean billingEnabled;
     private final org.springframework.beans.factory.ObjectProvider<com.agafari.com.subscription.HeldFunding> heldFunding;
+    /** AGF SUB-R5-04-A: keeps a PROVIDER subscription's scheduled end at the provider in step with the owner's cancellation. */
+    private final org.springframework.beans.factory.ObjectProvider<com.agafari.com.subscription.ProviderCancellationSync> cancellationSync;
 
     /** Without billing (tests of the free path): paid targets are never schedulable and nothing is ever held. */
     public ScheduledChangeService(JdbcTemplate jdbc, ScheduledChangeRepository changes, BusinessSubscriptionRepository subscriptions, MonetizationConfigRepository configs,
                                   SubscriptionPlanRepository plans, SubscriptionLifecycle lifecycle, MonetizationLocks locks, AdminAuditService audit,
                                   EffectiveStateEvaluator evaluator, MonetizationClock clock, PlatformTransactionManager transactions,
                                   BillingFlags flags) {
-        this(jdbc, changes, subscriptions, configs, plans, lifecycle, locks, audit, evaluator, clock, transactions, flags, null);
+        this(jdbc, changes, subscriptions, configs, plans, lifecycle, locks, audit, evaluator, clock, transactions, flags, null, null);
     }
 
     @org.springframework.beans.factory.annotation.Autowired
     public ScheduledChangeService(JdbcTemplate jdbc, ScheduledChangeRepository changes, BusinessSubscriptionRepository subscriptions, MonetizationConfigRepository configs,
                                   SubscriptionPlanRepository plans, SubscriptionLifecycle lifecycle, MonetizationLocks locks, AdminAuditService audit,
                                   EffectiveStateEvaluator evaluator, MonetizationClock clock, PlatformTransactionManager transactions,
-                                  BillingFlags flags, org.springframework.beans.factory.ObjectProvider<com.agafari.com.subscription.HeldFunding> heldFunding) {
+                                  BillingFlags flags, org.springframework.beans.factory.ObjectProvider<com.agafari.com.subscription.HeldFunding> heldFunding,
+                                  org.springframework.beans.factory.ObjectProvider<com.agafari.com.subscription.ProviderCancellationSync> cancellationSync) {
         this.heldFunding = heldFunding;
+        this.cancellationSync = cancellationSync;
         this.jdbc = jdbc;
         this.changes = changes;
         this.subscriptions = subscriptions;
@@ -149,6 +153,7 @@ public class ScheduledChangeService {
                 jdbc.update("insert into scheduled_change (id, business_id, from_subscription_id, kind, target_plan_code, target_price_id, effective_at, status) values (?, ?, ?, ?, ?, ?, ?, 'PENDING')",
                         id, businessId, current.getId(), kind, targetCode, targetPrice, Timestamp.from(effectiveAt));
                 audit.success(REQUESTED, ownerId, actor, TARGET, id, kind + " target=" + targetCode + " effectiveAt=" + effectiveAt);
+                if (CANCEL.equals(kind) || (open != null && CANCEL.equals(open.getKind()))) syncProviderCancellation(current.getId());
                 return new ScheduledChangeResponse(id, kind, targetCode, effectiveAt, "PENDING");
             });
         } catch (ScheduledChangeRefusedException e) {
@@ -193,6 +198,25 @@ public class ScheduledChangeService {
                 (String) p.get("billing_interval"), ((Number) p.get("amount_minor")).longValue());
     }
 
+    /**
+     * AGF SUB-R5-04-A (PO B6): resuming a PROVIDER subscription makes it renew again, so it needs a plan the current
+     * configuration still offers; a discontinued paid plan never renews past its paid-through end.
+     */
+    private void requireResumable(ScheduledChange open) {
+        BusinessSubscription row = subscriptions.findById(open.getFromSubscriptionId()).orElse(null);
+        if (row == null || !row.isCurrent()) throw new ScheduledChangeRefusedException("This subscription can't be resumed");
+        if (!"PROVIDER".equals(row.getSource())) return;
+        MonetizationConfig config = configs.findTopByOrderByVersionDesc().orElse(null);
+        if (!ScheduledChangeRules.targetEnabled(row.getPlanCode(), config)) throw new ScheduledChangeRefusedException("This plan is no longer offered, so it can't be resumed");
+    }
+
+    /** AGF SUB-R5-04-A: in this transaction, durably ask for the provider's scheduled end to follow the local intent. */
+    private void syncProviderCancellation(String subscriptionId) {
+        if (cancellationSync == null) return;
+        com.agafari.com.subscription.ProviderCancellationSync sync = cancellationSync.getIfAvailable();
+        if (sync != null) sync.request(subscriptionId);
+    }
+
     /** AGF SUB-R4-15 (D3, N7, N8): a change that won't apply hands its held charge, if any, to review. */
     private void release(String changeId, String reason) {
         if (heldFunding != null) heldFunding.getObject().release(changeId, "STATE_CHANGED", reason);
@@ -211,9 +235,11 @@ public class ScheduledChangeService {
                 locks.restaurant(businessId);
                 ScheduledChange open = changes.findOpenByBusinessId(businessId).orElseThrow(() -> new ScheduledChangeRefusedException("There is no scheduled change to cancel"));
                 requireNotInEffect(open, clock.now());
+                if (CANCEL.equals(open.getKind())) requireResumable(open);
                 jdbc.update("update scheduled_change set status = 'CANCELLED' where id = ? and status in ('PENDING', 'AWAITING_PAYMENT')", open.getId());
                 audit.success(CANCELLED, ownerId, actor, TARGET, open.getId(), open.getKind());
                 release(open.getId(), "cancelled by the owner");
+                if (CANCEL.equals(open.getKind())) syncProviderCancellation(open.getFromSubscriptionId());
             });
         } catch (ScheduledChangeRefusedException e) {
             audit.failure(REJECTED, ownerId, actor, TARGET, businessId, "cancel_pending");
@@ -284,6 +310,7 @@ public class ScheduledChangeService {
             }
             audit.success(INVALIDATED, adminId, actor, TARGET, id, change.get("kind") + " reason=period_end_changed periodEnd " + before + " -> " + after);
             release(id, "invalidated by a period change");
+            if (CANCEL.equals(change.get("kind"))) syncProviderCancellation(subscriptionId);
         }
     }
 }

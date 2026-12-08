@@ -79,7 +79,11 @@ class ProviderActivationUnavailableTest {
             String lower = code.toLowerCase();
             return lower.contains("'provider'") || lower.contains("subscriptionsource.provider.name()") || lower.contains("insert into payment")
                     || lower.contains("insert into billing_invoice");
-        }, OUTCOME_SERVICE, RENEWALS, "billing/RefundSettlementService.java")).as("AGF SUB-R5-07 (S-D): settlement writes only the verified REFUND row").isEmpty();
+        }, OUTCOME_SERVICE, RENEWALS, "billing/RefundSettlementService.java",
+                "billing/ProviderCancellationSyncHandler.java" /* AGF SUB-R5-04-A: reads PROVIDER rows only; its own write ban is asserted below */))
+                .as("AGF SUB-R5-07 (S-D): settlement writes only the verified REFUND row").isEmpty();
+        assertThat(offenders(code -> code.toLowerCase().contains("cancellationsynchandler") && java.util.regex.Pattern.compile("(insert into|update|delete from) (payment|billing_invoice|business_subscription|refund_request|scheduled_change)\\b")
+                .matcher(code.toLowerCase()).find())).as("AGF SUB-R5-04-A: the cancellation sync never writes the ledger, the row or the change").isEmpty();
         assertThat(offenders(code -> withoutComments(code).contains(".verifyRefund("), "billing/RefundSettlementService.java", "billing/port/GuardedProviderClient.java"))
                 .as("SUB-R5-07: only settlement re-fetches refunds").isEmpty();
         assertThat(offenders(code -> code.toLowerCase().contains("insert into refund_request"), "billing/RefundService.java")).as("SUB-R4-13: one refund-request writer").isEmpty();

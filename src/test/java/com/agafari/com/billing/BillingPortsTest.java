@@ -91,7 +91,9 @@ class BillingPortsTest {
                 Map.entry("cancelSubscription", c -> c.cancelSubscription("s")),
                 Map.entry("invoiceState", c -> c.invoiceState("in_1")), // AGF SUB-R5-03
                 Map.entry("subscriptionState", c -> c.subscriptionState("sub_1")),
-                Map.entry("createPortalSession", c -> c.createPortalSession("cus_1")) // AGF SUB-R5-03-E
+                Map.entry("createPortalSession", c -> c.createPortalSession("cus_1")), // AGF SUB-R5-03-E
+                Map.entry("periodEndCancellation", c -> c.periodEndCancellation("sub_1")), // AGF SUB-R5-04-A
+                Map.entry("setCancelAtPeriodEnd", c -> c.setCancelAtPeriodEnd("sub_1", true, "k"))
         ).map(e -> Arguments.of(e.getKey(), e.getValue()));
     }
 

@@ -573,6 +573,49 @@ public final class StripeProviderClient extends GuardedProviderClient {
         }
     }
 
+    // ---- AGF SUB-R5-04-A: owner cancellation at period end and resume (PO B5) ----
+
+    /** {@code GET /v1/subscriptions/{id}}: the scheduled-end state. The paid-through end is the subscription items' period end. */
+    @Override
+    protected com.agafari.com.billing.port.ProviderCancellation doPeriodEndCancellation(String subscriptionRef) {
+        if (subscriptionRef == null || !subscriptionRef.startsWith("sub_")) throw new ProviderRejectedException("Not a Stripe subscription");
+        requireAccount(); // AGF gate 8: after the local checks, before the first Stripe call
+        Subscription sub = call("subscription lookup", () -> stripe.v1().subscriptions().retrieve(subscriptionRef));
+        return cancellation(subscriptionRef, sub);
+    }
+
+    /**
+     * {@code POST /v1/subscriptions/{id}} with {@code cancel_at_period_end} only, {@code proration_behavior=none} and the
+     * caller's idempotency key: nothing is invoiced, charged, prorated or refunded. The answer must show the requested state.
+     */
+    @Override
+    protected com.agafari.com.billing.port.ProviderCancellation doSetCancelAtPeriodEnd(String subscriptionRef, boolean cancel, String idempotencyKey) {
+        if (subscriptionRef == null || !subscriptionRef.startsWith("sub_")) throw new ProviderRejectedException("Not a Stripe subscription");
+        if (idempotencyKey == null || idempotencyKey.isBlank()) throw new ProviderRejectedException("A scheduled-end change needs an idempotency key");
+        com.stripe.param.SubscriptionUpdateParams params = com.stripe.param.SubscriptionUpdateParams.builder().setCancelAtPeriodEnd(cancel)
+                .setProrationBehavior(com.stripe.param.SubscriptionUpdateParams.ProrationBehavior.NONE).build();
+        requireAccount(); // AGF gate 8
+        Subscription sub = call("subscription scheduled-end change", () -> stripe.v1().subscriptions().update(subscriptionRef, params, idempotent(idempotencyKey)));
+        com.agafari.com.billing.port.ProviderCancellation result = cancellation(subscriptionRef, sub);
+        if (result.cancelAtPeriodEnd() != cancel) throw new ProviderRejectedException("Stripe didn't apply the requested scheduled end");
+        return result;
+    }
+
+    private static com.agafari.com.billing.port.ProviderCancellation cancellation(String subscriptionRef, Subscription sub) {
+        if (!subscriptionRef.equals(sub.getId())) throw new ProviderRejectedException("Stripe returned another subscription");
+        Long periodEnd = null;
+        if (sub.getItems() != null && sub.getItems().getData() != null) {
+            for (SubscriptionItem item : sub.getItems().getData()) {
+                if (item.getCurrentPeriodEnd() == null) continue;
+                if (periodEnd != null && !periodEnd.equals(item.getCurrentPeriodEnd())) throw new ProviderRejectedException("The subscription's items disagree on the period end");
+                periodEnd = item.getCurrentPeriodEnd();
+            }
+        }
+        return new com.agafari.com.billing.port.ProviderCancellation(subscriptionRef, sub.getCustomer(), status(sub.getStatus()), Boolean.TRUE.equals(sub.getCancelAtPeriodEnd()),
+                sub.getCancelAt() == null ? null : Instant.ofEpochSecond(sub.getCancelAt()), periodEnd == null ? null : Instant.ofEpochSecond(periodEnd),
+                Boolean.TRUE.equals(sub.getLivemode()));
+    }
+
     private static ProviderSubscriptionState.Status status(String s) {
         return switch (String.valueOf(s)) {
             case "active" -> ProviderSubscriptionState.Status.ACTIVE;

@@ -64,4 +64,17 @@ public interface PaymentProviderClient {
     default SubscriptionCancelResult cancelSubscription(String subscriptionRef) {
         throw new UnsupportedOperationException("This provider can't cancel a subscription");
     }
+
+    /** AGF SUB-R5-04-A: re-fetches a subscription's scheduled-end state. */
+    default ProviderCancellation periodEndCancellation(String subscriptionRef) {
+        throw new UnsupportedOperationException("This provider can't schedule a subscription's end");
+    }
+
+    /**
+     * AGF SUB-R5-04-A (PO B5): ends the subscription at its current period end ({@code cancel} true) or clears that ({@code
+     * cancel} false), with no proration, invoice, charge or refund. Returns the provider's resulting state.
+     */
+    default ProviderCancellation setCancelAtPeriodEnd(String subscriptionRef, boolean cancel, String idempotencyKey) {
+        throw new UnsupportedOperationException("This provider can't schedule a subscription's end");
+    }
 }

@@ -67,6 +67,8 @@ public class RenewalOutcomes {
     static final String REVIEW_REQUIRED = "PROVIDER_SUBSCRIPTION_REVIEW_REQUIRED";
     static final String CANCELLED_WITH_PERIOD_PAID = "PROVIDER_SUBSCRIPTION_CANCELLED_RECORDED";
     static final String DELETION_RECORDED = "PROVIDER_SUBSCRIPTION_DELETION_RECORDED";
+    /** AGF SUB-R5-04-A: the provider ended a subscription at the period end the owner's cancellation chose. */
+    static final String ENDED_AS_CANCELLED = "PROVIDER_SUBSCRIPTION_ENDED_AS_CANCELLED";
     private static final String TARGET_PROVIDER_SUBSCRIPTION = "PROVIDER_SUBSCRIPTION";
     private static final Duration INTERVAL_TOLERANCE = Duration.ofDays(1);
     private static final int MAX_ERROR = 1000;
@@ -102,10 +104,13 @@ public class RenewalOutcomes {
     private final InboxService inbox;
     private final JobQueue jobs; // AGF SUB-R5-03-C: the paid-after-expiry cancel
     private final RenewalNotices notices; // AGF SUB-R5-03-D; null: no owner notices
+    private final com.agafari.com.service.ScheduledChangeService scheduledChanges; // AGF SUB-R5-04-A: the owner's cancellation at period end
 
     public RenewalOutcomes(JdbcTemplate jdbc, MonetizationLocks locks, SubscriptionLifecycle lifecycle, BusinessSubscriptionRepository subscriptions, MonetizationClock clock,
                            PlatformTransactionManager transactions, AdminAuditService audit, ExceptionService exceptions, RefundService refunds, InboxService inbox,
-                           JobQueue jobs, @org.springframework.context.annotation.Lazy RenewalNotices notices) {
+                           JobQueue jobs, @org.springframework.context.annotation.Lazy RenewalNotices notices,
+                           @org.springframework.context.annotation.Lazy com.agafari.com.service.ScheduledChangeService scheduledChanges) {
+        this.scheduledChanges = scheduledChanges;
         this.jobs = jobs;
         this.notices = notices;
         this.jdbc = jdbc;
@@ -350,6 +355,17 @@ public class RenewalOutcomes {
             audit.success(CANCELLED_WITH_PERIOD_PAID, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, snap.subscriptionRef(),
                     "subscription=" + row.getId() + " ended at " + ended + " inside the paid period; recorded only (R5-04)");
             return finish(e, "PROCESSED", "recorded only: cancelled inside a paid period (R5-04)", PaymentOutcomeService.Result.PROCESSED);
+        }
+        // AGF SUB-R5-04-A (PO B5): the owner cancelled at this period end, so the deletion is that cancellation, never a failed
+        // payment. The due change is applied through the scheduling service (same transaction and locks); until it can be,
+        // the event waits rather than ending the row another way.
+        List<java.sql.Timestamp> cancelAt = jdbc.queryForList("select effective_at from scheduled_change where from_subscription_id = ? and kind = 'CANCEL' and status = 'PENDING'",
+                java.sql.Timestamp.class, row.getId());
+        if (!cancelAt.isEmpty() && !ended.isBefore(cancelAt.get(0).toInstant())) {
+            String changeId = jdbc.queryForObject("select id from scheduled_change where from_subscription_id = ? and kind = 'CANCEL' and status = 'PENDING'", String.class, row.getId());
+            if (!scheduledChanges.apply(changeId)) throw new TransientJobException("The provider ended the subscription at the owner's cancellation; the change applies first", null);
+            audit.success(ENDED_AS_CANCELLED, null, AdminAuditService.SYSTEM, TARGET_PROVIDER_SUBSCRIPTION, snap.subscriptionRef(), "subscription=" + row.getId() + " change=" + changeId);
+            return finish(e, "PROCESSED", "the owner's cancellation at the period end", PaymentOutcomeService.Result.PROCESSED);
         }
         // retries exhausted on an unpaid period (D-R2): PAST_DUE, then ended at the earlier of the deletion and the grace end (D-R3)
         if (LifecycleStatus.of(row.getStatus()) == LifecycleStatus.ACTIVE) lifecycle.markPastDue(row.getId(), row.getPeriodEnd(), now);

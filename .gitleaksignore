@@ -6,3 +6,8 @@
 9e7de34f6c019b461239159d3c00316cf79ddc88:src/main/resources/application.yml:generic-api-key:38
 ea82b887e46b922c118a04bb5204e0ffc23bd375:src/main/resources/application-prod.yml:generic-api-key:38
 ea82b887e46b922c118a04bb5204e0ffc23bd375:src/main/resources/application-prod.yml:generic-api-key:39
+
+# Stripe test-mode events: request.idempotency_key is a random request label, not a credential.
+# See docs/AGAFARI_PR14_SECRET_SCAN_INVESTIGATION.md.
+e1d9e533192cf7516cae98e5eb65afc8d35993ea:src/test/resources/stripe/fixtures/2026-10-28.endive/a_event_invoice_paid.json:generic-api-key:77
+c7a860fd36b84fad3d7bc38ac6a7ac10a537bc2b:src/test/resources/stripe/fixtures/r503-2026-10-28.endive/rf_event_invoice_paid.json:generic-api-key:79

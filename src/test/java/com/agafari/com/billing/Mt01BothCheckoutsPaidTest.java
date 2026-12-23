@@ -177,11 +177,10 @@ class Mt01BothCheckoutsPaidTest extends FinancialSuiteBase {
 
     private HikariDataSource pool() throws Exception {
         HikariDataSource p = new HikariDataSource();
-        try (var c = dataSource.getConnection()) {
-            p.setJdbcUrl(c.getMetaData().getURL());
-        }
-        p.setUsername(System.getenv().getOrDefault("AGAFARI_TEST_DB_USERNAME", "postgres"));
-        p.setPassword(System.getenv().getOrDefault("AGAFARI_TEST_DB_PASSWORD", "postgres"));
+        HikariDataSource app = dataSource.unwrap(HikariDataSource.class); // the configured connection, also with Testcontainers
+        p.setJdbcUrl(app.getJdbcUrl());
+        p.setUsername(app.getUsername());
+        p.setPassword(app.getPassword());
         p.setMaximumPoolSize(4);
         return p;
     }

@@ -116,7 +116,7 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
     @Test
     void ac2ASubscriptionWhosePlanIsNoLongerEnabledIsGrandfatheredUntilItsPeriodEndAndReenablingRemovesIt() throws Exception {
         Tenant t = data.tenant("gf-classified");
-        Instant end = Instant.now().plus(Duration.ofDays(40));
+        Instant end = Instant.now().plus(Duration.ofDays(40)).truncatedTo(java.time.temporal.ChronoUnit.MICROS); // as stored
         String id = manual(jdbc, t.businessId(), "MODEL_3", 1, end, Instant.now().minus(Duration.ofDays(1)), admin.getId());
         String before = jdbc.queryForObject("select row_to_json(s)::text from business_subscription s where id = ?", String.class, id);
         view(t).andExpect(jsonPath("$.current.grandfathering").doesNotExist());
@@ -124,7 +124,7 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
         disableModel3(2);
         view(t).andExpect(jsonPath("$.current.status").value("ACTIVE"))
                 .andExpect(jsonPath("$.current.outsideCurrentConfiguration").value(true))
-                .andExpect(jsonPath("$.current.grandfathering.until").value(end.truncatedTo(java.time.temporal.ChronoUnit.MICROS).toString()))
+                .andExpect(jsonPath("$.current.grandfathering.until").value(end.toString()))
                 .andExpect(jsonPath("$.current.grandfathering.untilSource").value("PERIOD_END"))
                 .andExpect(jsonPath("$.current.grandfathering.transitionsEnabled").value(false))
                 .andExpect(jsonPath("$.current.grandfathering.overdue").value(false));

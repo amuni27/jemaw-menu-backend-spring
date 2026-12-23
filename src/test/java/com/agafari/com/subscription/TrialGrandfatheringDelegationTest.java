@@ -130,7 +130,12 @@ class TrialGrandfatheringDelegationTest extends AbstractIntegrationTest {
         assertThat(Duration.between(instant(row.get("created_at")), instant(row.get("period_end")))).isEqualTo(Duration.ofDays(30));
         List<Map<String, Object>> rows = audits();
         assertThat(rows).hasSize(1);
-        assertAudit(rows.get(0), "TRIAL_STARTED", admin.getId(), LogMasking.maskEmail(ADMIN_EMAIL), id, "MODEL_1 TRIAL config=1 periodEnd=" + instant(row.get("period_end")));
+        String prefix = "MODEL_1 TRIAL config=1 periodEnd=";
+        String detail = (String) rows.get(0).get("detail");
+        assertAudit(rows.get(0), "TRIAL_STARTED", admin.getId(), LogMasking.maskEmail(ADMIN_EMAIL), id, detail);
+        assertThat(detail).startsWith(prefix);
+        // the audit keeps the clock's nanoseconds (Linux); the stored end is the same time rounded to microseconds
+        assertThat(Instant.parse(detail.substring(prefix.length())).plusNanos(500).truncatedTo(ChronoUnit.MICROS)).isEqualTo(instant(row.get("period_end")));
     }
 
     @Test

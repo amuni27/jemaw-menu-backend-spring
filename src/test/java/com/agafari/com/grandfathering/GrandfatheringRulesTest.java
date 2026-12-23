@@ -153,12 +153,12 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
     @Test
     void ac4ATransitionDateEndsAnOpenEndedSubscriptionAtTheStartOfTheNextLocalDayAndIsBoundToTheConfigurationVersion() throws Exception {
         String[][] cases = {
-                {"UTC", "2026-12-31", "2027-01-01T00:00:00Z"},
-                {"Africa/Addis_Ababa", "2026-12-31", "2026-12-31T21:00:00Z"},
-                {"America/Chicago", "2026-12-31", "2027-01-01T06:00:00Z"},
-                {"America/Chicago", "2027-03-14", "2027-03-15T05:00:00Z"},
-                {"America/Chicago", "2027-11-07", "2027-11-08T06:00:00Z"},
-                {"America/Havana", "2027-03-13", "2027-03-14T05:00:00Z"},
+                {"UTC", "2099-12-31", "2100-01-01T00:00:00Z"},
+                {"Africa/Addis_Ababa", "2099-12-31", "2099-12-31T21:00:00Z"},
+                {"America/Chicago", "2099-12-31", "2100-01-01T06:00:00Z"},
+                {"America/Chicago", "2099-03-08", "2099-03-09T05:00:00Z"},
+                {"America/Chicago", "2099-11-01", "2099-11-02T06:00:00Z"},
+                {"America/Havana", "2099-03-07", "2099-03-08T05:00:00Z"},
         };
         disableModel3(2);
         for (int i = 0; i < cases.length; i++) {
@@ -200,11 +200,11 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
         assertThat(audits("SUBSCRIPTION_TRANSITION_SET")).isZero();
         assertThat(audits("SUBSCRIPTION_CHANGE_REJECTED")).isPositive(); // AC14: rejections are audited
 
-        setTransitionTo(open, "2026-12-31").andExpect(status().isOk());
+        setTransitionTo(open, "2099-12-31").andExpect(status().isOk());
         clearTransition(open).andExpect(status().isOk()).andExpect(jsonPath("$.grandfathering.untilSource").value("NONE"));
         assertThat(transitionDate(open)).isNull();
         assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'SUBSCRIPTION_TRANSITION_CLEARED'", String.class))
-                .isEqualTo("config=2;transition=2026-12-31T21:00:00Z"); // the restaurant's default zone is Africa/Addis_Ababa
+                .isEqualTo("config=2;transition=2099-12-31T21:00:00Z"); // the restaurant's default zone is Africa/Addis_Ababa
         clearTransition(withEnd).andExpect(status().isBadRequest());
     }
 
@@ -248,7 +248,7 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
         Tenant t = restaurant("gf-cycle", "UTC");
         manual(jdbc, t.businessId(), "MODEL_3", 1, null, Instant.now().minus(Duration.ofDays(1)), admin.getId());
         disableModel3(2);
-        setTransitionTo(t, "2026-12-31").andExpect(status().isOk());
+        setTransitionTo(t, "2099-12-31").andExpect(status().isOk());
 
         enableModel3(3);
         view(t).andExpect(jsonPath("$.current.grandfathering").doesNotExist());
@@ -256,7 +256,7 @@ class GrandfatheringRulesTest extends AbstractIntegrationTest {
         view(t).andExpect(jsonPath("$.current.grandfathering.untilSource").value("NONE"))
                 .andExpect(jsonPath("$.current.grandfathering.transitionDateIgnored").value(true));
 
-        setTransitionTo(t, "2026-12-31").andExpect(status().isOk()); // same date, new period: a new record under version 4
+        setTransitionTo(t, "2099-12-31").andExpect(status().isOk()); // same date, new period: a new record under version 4
         config(jdbc, 5, "SETTING_2", false, false, true, admin.getId()); // Model 3 still disabled
         view(t).andExpect(jsonPath("$.current.grandfathering.untilSource").value("TRANSITION_DATE"))
                 .andExpect(jsonPath("$.current.grandfathering.transitionDateIgnored").value(false));

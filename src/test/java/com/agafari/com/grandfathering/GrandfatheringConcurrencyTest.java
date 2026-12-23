@@ -191,7 +191,7 @@ class GrandfatheringConcurrencyTest extends AbstractIntegrationTest {
             insertConfig(a, 3, true);
             Future<String> set = async(put("/api/admin/businesses/{id}/subscription/transition-date", t.businessId())
                     .header("Authorization", data.adminBearer(admin)).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"transitionDate\":\"2027-06-30\",\"rowVersion\":0}"));
+                    .content("{\"transitionDate\":\"2099-06-30\",\"rowVersion\":0}"));
             waitFor("the configuration lock", "wait_event = 'advisory'");
             a.commit();
             assertThat(set.get(30, TimeUnit.SECONDS)).isEqualTo("400 ");
@@ -209,12 +209,12 @@ class GrandfatheringConcurrencyTest extends AbstractIntegrationTest {
             lockRestaurant(a); // the set waits on the restaurant after taking the shared configuration lock
             Future<String> set = async(put("/api/admin/businesses/{id}/subscription/transition-date", t.businessId())
                     .header("Authorization", data.adminBearer(admin)).contentType(MediaType.APPLICATION_JSON)
-                    .content("{\"transitionDate\":\"2027-06-30\",\"rowVersion\":0}"));
+                    .content("{\"transitionDate\":\"2099-06-30\",\"rowVersion\":0}"));
             waitFor("the restaurant lock", "query like 'select id from business where id%'");
             a.commit();
             assertThat(set.get(30, TimeUnit.SECONDS)).isEqualTo("200 ");
         }
         assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'SUBSCRIPTION_TRANSITION_SET'", String.class))
-                .isEqualTo("config=2;transition=2027-07-01T00:00:00Z");
+                .isEqualTo("config=2;transition=2099-07-01T00:00:00Z");
     }
 }

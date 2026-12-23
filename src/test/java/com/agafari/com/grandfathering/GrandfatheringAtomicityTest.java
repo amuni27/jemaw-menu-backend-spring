@@ -46,7 +46,7 @@ class GrandfatheringAtomicityTest extends AbstractIntegrationTest {
 
         mockMvc.perform(put("/api/admin/businesses/{id}/subscription/transition-date", t.businessId())
                 .header("Authorization", data.adminBearer(data.admin("gf-atomic-2"))).contentType(MediaType.APPLICATION_JSON)
-                .content("{\"transitionDate\":\"2027-06-30\",\"rowVersion\":0}")).andExpect(status().isInternalServerError());
+                .content("{\"transitionDate\":\"2099-06-30\",\"rowVersion\":0}")).andExpect(status().isInternalServerError());
 
         assertThat(jdbc.queryForObject("select transition_date is null from business_subscription where id = ?", Boolean.class, id)).isTrue();
         assertThat(jdbc.queryForObject("select row_version from business_subscription where id = ?", Integer.class, id)).isZero();

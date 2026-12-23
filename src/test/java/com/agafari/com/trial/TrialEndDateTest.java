@@ -94,28 +94,28 @@ class TrialEndDateTest extends AbstractIntegrationTest {
         Tenant addis = restaurantWithTrial("end-addis", "Africa/Addis_Ababa");
         Tenant chicago = restaurantWithTrial("end-chicago", "America/Chicago");
 
-        extendTo(utc, "2026-12-31").andExpect(status().isOk());
-        extendTo(addis, "2026-12-31").andExpect(status().isOk());
-        extendTo(chicago, "2026-12-31").andExpect(status().isOk()).andExpect(jsonPath("$.periodEnd").value("2027-01-01T06:00:00Z"));
+        extendTo(utc, "2099-12-31").andExpect(status().isOk());
+        extendTo(addis, "2099-12-31").andExpect(status().isOk());
+        extendTo(chicago, "2099-12-31").andExpect(status().isOk()).andExpect(jsonPath("$.periodEnd").value("2100-01-01T06:00:00Z"));
 
-        assertThat(periodEnd(utc)).isEqualTo(Instant.parse("2027-01-01T00:00:00Z"));
-        assertThat(periodEnd(addis)).isEqualTo(Instant.parse("2026-12-31T21:00:00Z"));
-        assertThat(periodEnd(chicago)).isEqualTo(Instant.parse("2027-01-01T06:00:00Z"));
-        assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'TRIAL_EXTENDED' and detail like '%2027-01-01T06:00:00Z%'",
-                String.class)).contains("-> 2027-01-01T06:00:00Z");
+        assertThat(periodEnd(utc)).isEqualTo(Instant.parse("2100-01-01T00:00:00Z"));
+        assertThat(periodEnd(addis)).isEqualTo(Instant.parse("2099-12-31T21:00:00Z"));
+        assertThat(periodEnd(chicago)).isEqualTo(Instant.parse("2100-01-01T06:00:00Z"));
+        assertThat(jdbc.queryForObject("select detail from admin_audit_event where action = 'TRIAL_EXTENDED' and detail like '%2100-01-01T06:00:00Z%'",
+                String.class)).contains("-> 2100-01-01T06:00:00Z");
         mockMvc.perform(get("/api/admin/businesses/{id}/subscription", chicago.businessId()).header("Authorization", bearer))
                 .andExpect(jsonPath("$.timeZone").value("America/Chicago"))
-                .andExpect(jsonPath("$.current.periodEnd").value("2027-01-01T06:00:00Z"));
+                .andExpect(jsonPath("$.current.periodEnd").value("2100-01-01T06:00:00Z"));
     }
 
     @Test
     void daylightSavingTransitionsAndAMissingMidnightUseTheRealStartOfTheNextDay() throws Exception {
         String[][] cases = {
-                {"America/Chicago", "2027-03-13", "2027-03-14T06:00:00Z"}, // still CST at the next midnight
-                {"America/Chicago", "2027-03-14", "2027-03-15T05:00:00Z"}, // CDT after spring forward
-                {"America/Chicago", "2027-11-06", "2027-11-07T05:00:00Z"}, // still CDT at the next midnight
-                {"America/Chicago", "2027-11-07", "2027-11-08T06:00:00Z"}, // CST after fall back
-                {"America/Havana", "2027-03-13", "2027-03-14T05:00:00Z"}, // midnight doesn't exist: the day starts at 01:00
+                {"America/Chicago", "2099-03-07", "2099-03-08T06:00:00Z"}, // still CST at the next midnight
+                {"America/Chicago", "2099-03-08", "2099-03-09T05:00:00Z"}, // CDT after spring forward
+                {"America/Chicago", "2099-10-31", "2099-11-01T05:00:00Z"}, // still CDT at the next midnight
+                {"America/Chicago", "2099-11-01", "2099-11-02T06:00:00Z"}, // CST after fall back
+                {"America/Havana", "2099-03-07", "2099-03-08T05:00:00Z"}, // midnight doesn't exist: the day starts at 01:00
         };
         for (int i = 0; i < cases.length; i++) {
             Tenant t = restaurantWithTrial("end-dst-" + i, cases[i][0]);
@@ -154,17 +154,17 @@ class TrialEndDateTest extends AbstractIntegrationTest {
     void theTrialRunsThroughTheWholeChosenLocalDayAndExpiresAtTheNextMidnight() throws Exception {
         planRequests.setOwnerPlansVisible(true);
         Tenant t = restaurantWithTrial("end-boundary", "America/Chicago");
-        extendTo(t, "2026-12-31").andExpect(status().isOk());
+        extendTo(t, "2099-12-31").andExpect(status().isOk());
 
-        clock.setOffset(Duration.between(Instant.now(), Instant.parse("2027-01-01T05:59:00Z"))); // Dec 31, 23:59 in Chicago
+        clock.setOffset(Duration.between(Instant.now(), Instant.parse("2100-01-01T05:59:00Z"))); // Dec 31, 23:59 in Chicago
         mockMvc.perform(get("/api/plan").header("Authorization", data.bearer(t)))
                 .andExpect(jsonPath("$.trial.effectiveStatus").value("TRIAL"))
                 .andExpect(jsonPath("$.trial.daysLeft").value(1))
-                .andExpect(jsonPath("$.trial.endsAt").value("2027-01-01T06:00:00Z"))
+                .andExpect(jsonPath("$.trial.endsAt").value("2100-01-01T06:00:00Z"))
                 .andExpect(jsonPath("$.trial.timeZone").value("America/Chicago"));
         assertThat(trials.runExpiry()).isZero();
 
-        clock.setOffset(Duration.between(Instant.now(), Instant.parse("2027-01-01T06:00:01Z"))); // Jan 1, 00:00:01 in Chicago
+        clock.setOffset(Duration.between(Instant.now(), Instant.parse("2100-01-01T06:00:01Z"))); // Jan 1, 00:00:01 in Chicago
         mockMvc.perform(get("/api/plan").header("Authorization", data.bearer(t)))
                 .andExpect(jsonPath("$.trial.effectiveStatus").value("EXPIRED"))
                 .andExpect(jsonPath("$.trial.daysLeft").value(0));

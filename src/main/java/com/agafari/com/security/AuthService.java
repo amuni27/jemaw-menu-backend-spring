@@ -1,5 +1,6 @@
 package com.agafari.com.security;
 
+import com.agafari.com.service.BusinessHoursRules;
 import com.agafari.com.service.CountryRules;
 import com.agafari.com.service.TimeZoneRules;
 import com.agafari.com.service.GoogleMapsUrls;
@@ -61,7 +62,6 @@ public class AuthService {
             DayOfWeekEnum.THURSDAY, DayOfWeekEnum.FRIDAY, DayOfWeekEnum.SATURDAY, DayOfWeekEnum.SUNDAY
     );
 
-    private static final Pattern HHMM = Pattern.compile("^([01]\\d|2[0-3]):([0-5]\\d)$");
     private static final Pattern SUBDOMAIN = Pattern.compile("^[a-z0-9]([a-z0-9-]{0,61}[a-z0-9])?$");
 
     private static String normalizeEmail(String email) { return email.trim().toLowerCase(); }
@@ -74,12 +74,6 @@ public class AuthService {
                 "It must not start or end with a hyphen, and dots are not permitted."
             );
         }
-    }
-
-    private static int timeToMinutes(String t) {
-        int hh = Integer.parseInt(t.substring(0, 2));
-        int mm = Integer.parseInt(t.substring(3, 5));
-        return hh * 60 + mm;
     }
 
     @Transactional
@@ -104,8 +98,7 @@ public class AuthService {
         log.debug("event=auth.register.validate email={} open24_7={} hoursCount={}",
                 LogMasking.maskEmail(email), req.isOpen24_7(), (req.getBusinessHours() == null ? 0 : req.getBusinessHours().size()));
 
-        // Node-style validation for businessHours
-        validateBusinessHours(req.isOpen24_7(), req.getBusinessHours());
+        BusinessHoursRules.check(req.isOpen24_7(), req.getBusinessHours());
 
         // Check if email already exists
         if (userRepo.findByEmail(email).isPresent()) {
@@ -331,58 +324,6 @@ public class AuthService {
         userRepo.save(user);
 
         log.info("event=auth.change_password.success email={} userId={}", LogMasking.maskEmail(email), user.getId());
-    }
-
-    private void validateBusinessHours(boolean open24_7, List<BusinessHourDto> hours) {
-        if (open24_7) return;
-
-        if (hours == null || hours.size() != 7) {
-            log.warn("event=auth.hours.invalid_count open24_7=false hoursCount={}",
-                    (hours == null ? 0 : hours.size()));
-            throw new BadRequestException("businessHours must contain exactly 7 entries when open24_7 is false");
-        }
-
-        Set<DayOfWeekEnum> unique = new HashSet<>();
-        int openDays = 0;
-
-        for (BusinessHourDto h : hours) {
-            unique.add(h.getDayOfWeek());
-            if (h.isOpen()) openDays++;
-
-            if (!h.isOpen()) {
-                if (h.getStartTime() != null || h.getEndTime() != null) {
-                    log.warn("event=auth.hours.closed_with_times day={} start={} end={}",
-                            h.getDayOfWeek(), h.getStartTime(), h.getEndTime());
-                    throw new BadRequestException(h.getDayOfWeek() + ": startTime/endTime must be null when closed");
-                }
-                continue;
-            }
-
-            if (h.getStartTime() == null || h.getEndTime() == null) {
-                log.warn("event=auth.hours.missing_time day={} start={} end={}",
-                        h.getDayOfWeek(), h.getStartTime(), h.getEndTime());
-                throw new BadRequestException(h.getDayOfWeek() + ": startTime and endTime are required when open");
-            }
-            if (!HHMM.matcher(h.getStartTime()).matches() || !HHMM.matcher(h.getEndTime()).matches()) {
-                log.warn("event=auth.hours.bad_format day={} start={} end={}",
-                        h.getDayOfWeek(), h.getStartTime(), h.getEndTime());
-                throw new BadRequestException("Invalid time format (HH:mm) for "+ h.getDayOfWeek());
-            }
-            if (timeToMinutes(h.getStartTime()) >= timeToMinutes(h.getEndTime())) {
-                log.warn("event=auth.hours.bad_range day={} start={} end={}",
-                        h.getDayOfWeek(), h.getStartTime(), h.getEndTime());
-                throw new BadRequestException(h.getDayOfWeek() + ": startTime must be before endTime");
-            }
-        }
-
-        if (unique.size() != 7) {
-            log.warn("event=auth.hours.duplicate_day uniqueDays={}", unique.size());
-            throw new BadRequestException("businessHours must include exactly one entry for each day (MONDAY..SUNDAY)");
-        }
-        if (openDays == 0) {
-            log.warn("event=auth.hours.no_open_days");
-            throw new BadRequestException("At least one day must be open");
-        }
     }
 
     private List<BusinessHours> buildHours(Business biz, boolean open24_7, List<BusinessHourDto> hours) {

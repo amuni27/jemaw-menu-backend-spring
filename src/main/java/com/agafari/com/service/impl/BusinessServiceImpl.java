@@ -3,6 +3,7 @@ package com.agafari.com.service.impl;
 import java.util.Map;
 import java.util.LinkedHashMap;
 import com.agafari.com.exception.FieldValidationException;
+import com.agafari.com.service.BusinessHoursRules;
 import com.agafari.com.service.CountryRules;
 import com.agafari.com.service.TimeZoneRules;
 import com.agafari.com.service.GoogleMapsUrls;
@@ -59,7 +60,6 @@ public class BusinessServiceImpl implements BusinessService {
             DayOfWeekEnum.MONDAY, DayOfWeekEnum.TUESDAY, DayOfWeekEnum.WEDNESDAY,
             DayOfWeekEnum.THURSDAY, DayOfWeekEnum.FRIDAY, DayOfWeekEnum.SATURDAY, DayOfWeekEnum.SUNDAY
     );
-    private static final Pattern HHMM = Pattern.compile("^([01]\\d|2[0-3]):([0-5]\\d)$");
 
     @Override
     @Transactional(readOnly = true)
@@ -92,7 +92,7 @@ public class BusinessServiceImpl implements BusinessService {
         Business business = businessRepo.findById(businessId)
                 .orElseThrow(() -> new NotFoundException("No business hour found"));
 
-        validateHours(request.isOpen24_7(), request.getBusinessHours());
+        BusinessHoursRules.check(request.isOpen24_7(), request.getBusinessHours());
 
         // AGF-S2-03: replace the week through the owning collection. Deleting the rows directly while the
         // business still referenced them (cascade ALL) left them in place, so every edit added 7 more rows.
@@ -160,46 +160,6 @@ public class BusinessServiceImpl implements BusinessService {
         return BusinessResponse.from(business, logoUrl);
     }
 
-    private void validateHours(boolean open24_7, List<BusinessHourDto> hours) {
-        if (open24_7) return;
-
-        if (hours == null || hours.size() != 7) {
-            throw new BadRequestException("businessHours must contain exactly 7 entries when open24_7 is false");
-        }
-
-        Set<DayOfWeekEnum> unique = new HashSet<>();
-        int openDays = 0;
-
-        for (BusinessHourDto h : hours) {
-            unique.add(h.getDayOfWeek());
-            if (h.isOpen()) openDays++;
-
-            if (!h.isOpen()) {
-                if (h.getStartTime() != null || h.getEndTime() != null) {
-                    throw new BadRequestException(h.getDayOfWeek() + ": startTime/endTime must be null when closed");
-                }
-                continue;
-            }
-
-            if (h.getStartTime() == null || h.getEndTime() == null) {
-                throw new BadRequestException(h.getDayOfWeek() + ": startTime and endTime are required when open");
-            }
-            if (!HHMM.matcher(h.getStartTime()).matches() || !HHMM.matcher(h.getEndTime()).matches()) {
-                throw new BadRequestException("Invalid time format (HH:mm) for " + h.getDayOfWeek());
-            }
-            if (timeToMinutes(h.getStartTime()) >= timeToMinutes(h.getEndTime())) {
-                throw new BadRequestException(h.getDayOfWeek() + ": startTime must be before endTime");
-            }
-        }
-
-        if (unique.size() != 7) {
-            throw new BadRequestException("businessHours must include exactly one entry for each day (MONDAY..SUNDAY)");
-        }
-        if (openDays == 0) {
-            throw new BadRequestException("At least one day must be open");
-        }
-    }
-
     private List<BusinessHours> buildHours(Business biz, boolean open24_7, List<BusinessHourDto> hours) {
         List<BusinessHours> rows = new ArrayList<>();
 
@@ -228,10 +188,6 @@ public class BusinessServiceImpl implements BusinessService {
             rows.add(bh);
         }
         return rows;
-    }
-
-    private static int timeToMinutes(String t) {
-        return Integer.parseInt(t.substring(0, 2)) * 60 + Integer.parseInt(t.substring(3, 5));
     }
 
     /** AGF-S2-12 CR1: only fields present in the request are checked (omitted = unchanged). */

@@ -65,9 +65,24 @@ app:
   monetization:
     entitlements-enabled: ${APP_MONETIZATION_ENTITLEMENTS_ENABLED:false}
     owner-plans-visible: ${APP_MONETIZATION_OWNER_PLANS_VISIBLE:false}
+    # AGF BE-5a (register §49 Q3): ISO-8601 cut-over instant, e.g. 2026-12-01T00:00:00Z. Restaurants created at or after it
+    # that have never chosen a plan get selectionRequired=true in GET /api/plan (navigation only; nothing is restricted).
+    # Empty (default): the field is absent and existing restaurants are never asked.
+    plan-selection-required-from: ${APP_MONETIZATION_PLAN_SELECTION_REQUIRED_FROM:}
     # AGF E4-M5: 30-day Model 1 trials for new registrations under Setting 1, only when trials-enabled is true (default
     # false; separate PO approval for any shared environment). Expiry changes nothing for owners or guests.
     trials-enabled: ${APP_MONETIZATION_TRIALS_ENABLED:false}
+    # AGF E4-M6: the daily job ends grandfathered subscriptions at their approved end only when this is true (default false;
+    # separate PO approval for any shared environment). While false, grandfathering is shown for information only.
+    transitions-enabled: ${APP_MONETIZATION_TRANSITIONS_ENABLED:false}
+    # AGF E4-M7: one Agafari ad in the guest menu of Model 2 restaurants (existing entitlements say so) only when this is
+    # true (default false; separate PO approval for any shared environment, together with entitlements-enabled).
+    agafari-ads-enabled: ${APP_MONETIZATION_AGAFARI_ADS_ENABLED:false}
+    # AGF E4-M8: restaurant-managed ads (Model 3) on guest menus and owner ad management, in addition to entitlements; off by default
+    restaurant-ads-enabled: ${APP_MONETIZATION_RESTAURANT_ADS_ENABLED:false}
+    # AGF Self-Service Phase A: owners start Free with Ads themselves (no Super Admin approval; paid plans keep requests);
+    # off by default, separate PO approval for any shared environment
+    self-service-enabled: ${APP_MONETIZATION_SELF_SERVICE_ENABLED:false}
     trial-duration: ${APP_MONETIZATION_TRIAL_DURATION:P30D}
     trial-expiry-cron: ${APP_MONETIZATION_TRIAL_EXPIRY_CRON:0 0 2 * * *}
   # AGF-S2-22: email verification. Links work once a secret, a link address and a provider-backed mailer (D5) exist.
@@ -112,6 +127,9 @@ app:
     verify-email-per-ip:          # verification-link submissions from one client IP
       limit: 10
       window: 15m
+    webhook-per-ip:               # provider webhooks from one client IP (AGF SUB-R4-07)
+      limit: 600
+      window: 1m
     max-tracked-keys: 100000    # memory bound for the counters
 
 

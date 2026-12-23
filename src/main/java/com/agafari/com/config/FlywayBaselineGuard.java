@@ -45,14 +45,33 @@ public final class FlywayBaselineGuard {
             "monetization_config", // V12: AGF E4-M2
             "subscription_plan", "business_subscription", // V13: AGF E4-M3
             "plan_request", // V14: AGF E4-M4
-            "trial_intent"); // V16: AGF E4-M5 recovery
+            "trial_intent", // V16: AGF E4-M5 recovery
+            "agafari_ad", "ad_impression_daily", // V17: AGF E4-M7
+            "restaurant_ad", // V18: AGF E4-M8
+            "scheduled_change", // V20: AGF SUB-R2-06
+            "job", "notification", // V21: AGF SUB-R2-08
+            "plan_price", // V22: AGF SUB-R3-01
+            "billing_account", "checkout_session", "provider_event", // V23.1: AGF SUB-R4-01
+            "billing_invoice", "payment", "subscription_period", // V23.2: AGF SUB-R4-02
+            "refund_request", "billing_exception", "market_calendar_day", "market_calendar_year"); // V23.3: AGF SUB-R4-03
     public static final List<String> LATER_MIGRATION_FUNCTIONS =
             List.of("special_business_matches_dish", "category_special_business_matches_category",
                     "admin_audit_event_append_only", // V11: AGF E4-M1
                     "monetization_config_append_only", // V12: AGF E4-M2
                     "subscription_plan_read_only", "business_subscription_guard", // V13: AGF E4-M3
                     "plan_request_guard", // V14: AGF E4-M4
-                    "trial_intent_guard"); // V16: AGF E4-M5 recovery
+                    "trial_intent_guard", // V16: AGF E4-M5 recovery
+                    "agafari_ad_guard", // V17: AGF E4-M7
+                    "restaurant_ad_guard", // V18: AGF E4-M8
+                    "business_subscription_refuse_provider", // V20: AGF SUB-R2-06
+                    "notification_status_guard", // V21: AGF SUB-R2-08
+                    "plan_price_append_only", // V22: AGF SUB-R3-01
+                    "billing_account_guard", // V23.1: AGF SUB-R4-01
+                    "payment_append_only", "billing_invoice_guard", "subscription_period_guard", "provider_row_has_evidence", // V23.2: AGF SUB-R4-02
+                    "refund_request_guard", "billing_exception_guard", // V23.3: AGF SUB-R4-03
+                    "checkout_session_change_guard", "scheduled_change_funding_guard", "scheduled_change_applied_evidence", // V23.5: AGF SUB-R4-15
+                    "billing_job_restaurant", // V23.6: AGF EX-F
+                    "payment_refund_guard", "refund_request_settled_evidence"); // V23.8: AGF SUB-R5-07
 
     private FlywayBaselineGuard() {
     }

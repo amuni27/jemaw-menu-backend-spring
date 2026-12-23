@@ -1,5 +1,6 @@
 package com.agafari.com.exception;
 
+import com.agafari.com.subscription.IllegalTransitionException;
 import com.agafari.com.security.AppUserDetails;
 import jakarta.servlet.http.HttpServletRequest;
 import lombok.extern.slf4j.Slf4j;
@@ -84,6 +85,19 @@ public class ApiExceptionHandler {
                 .body(ApiError.of(HttpStatus.BAD_REQUEST, EmailVerificationLinkException.CODE, e.getMessage()));
     }
 
+    /** AGF BE-6 (register §56). */
+    @ExceptionHandler(PublishDryRunRefusedException.class)
+    public ResponseEntity<ApiError> publishDryRunRefused(PublishDryRunRefusedException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError.of(HttpStatus.CONFLICT, e.code(), e.getMessage()));
+    }
+
+    /** AGF BE-4 (register §52 B-8). */
+    @ExceptionHandler(PlanRequiredToPublishException.class)
+    public ResponseEntity<ApiError> planRequiredToPublish(PlanRequiredToPublishException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(HttpStatus.CONFLICT, PlanRequiredToPublishException.CODE, e.getMessage()));
+    }
+
     @ExceptionHandler(EmailNotVerifiedException.class)
     public ResponseEntity<ApiError> emailNotVerified(EmailNotVerifiedException e) {
         return ResponseEntity.status(HttpStatus.FORBIDDEN)
@@ -146,6 +160,70 @@ public class ApiExceptionHandler {
     public ResponseEntity<ApiError> trialConflict(RuntimeException e) {
         String code = e instanceof TrialEndedException ? TrialEndedException.CODE : TrialAlreadyUsedException.CODE;
         return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError.of(HttpStatus.CONFLICT, code, e.getMessage()));
+    }
+
+    // AGF SUB-R2-03 (R-4)
+    @ExceptionHandler(ProviderPeriodManagedByBillingException.class)
+    public ResponseEntity<ApiError> providerPeriod(ProviderPeriodManagedByBillingException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError.of(HttpStatus.CONFLICT, ProviderPeriodManagedByBillingException.CODE, e.getMessage()));
+    }
+
+    // AGF SUB-R2-03: a change the transition table doesn't permit (the exception's own message stays in the logs)
+    @ExceptionHandler(IllegalTransitionException.class)
+    public ResponseEntity<ApiError> illegalTransition(IllegalTransitionException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(HttpStatus.CONFLICT, IllegalTransitionException.CODE, "This subscription can't be changed this way."));
+    }
+
+    // AGF E4-M7
+    @ExceptionHandler({AdVersionConflictException.class, AdArchivedException.class})
+    public ResponseEntity<ApiError> adConflict(RuntimeException e) {
+        String code = e instanceof AdArchivedException ? AdArchivedException.CODE : AdVersionConflictException.CODE;
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError.of(HttpStatus.CONFLICT, code, e.getMessage()));
+    }
+
+    @ExceptionHandler({AdSuspendedException.class, RestaurantAdLimitException.class})
+    public ResponseEntity<ApiError> restaurantAdConflict(RuntimeException e) {
+        String code = e instanceof AdSuspendedException ? AdSuspendedException.CODE : RestaurantAdLimitException.CODE;
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError.of(HttpStatus.CONFLICT, code, e.getMessage()));
+    }
+
+    @ExceptionHandler(RestaurantAdsNotEntitledException.class)
+    public ResponseEntity<ApiError> restaurantAdsNotEntitled(RestaurantAdsNotEntitledException e) {
+        return ResponseEntity.status(HttpStatus.FORBIDDEN).body(ApiError.of(HttpStatus.FORBIDDEN, RestaurantAdsNotEntitledException.CODE, e.getMessage()));
+    }
+
+    // AGF Self-Service Phase A
+    @ExceptionHandler(ScheduledChangeRefusedException.class)
+    public ResponseEntity<ApiError> scheduledChangeRefused(ScheduledChangeRefusedException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT).body(ApiError.of(HttpStatus.CONFLICT, ScheduledChangeRefusedException.CODE, e.getMessage()));
+    }
+
+    /** AGF BE-1: an owner's free-trial start refused. */
+    @ExceptionHandler(OwnerTrialRefusedException.class)
+    public ResponseEntity<ApiError> ownerTrialRefused(OwnerTrialRefusedException e) {
+        return ResponseEntity.status(e.status()).body(ApiError.of(e.status(), e.code(), e.getMessage()));
+    }
+
+    @ExceptionHandler(SelfServiceRefusedException.class)
+    public ResponseEntity<ApiError> selfServiceRefused(SelfServiceRefusedException e) {
+        return ResponseEntity.status(e.status()).body(ApiError.of(e.status(), e.code(), e.getMessage()));
+    }
+
+    // AGF SUB-R4-11
+    @ExceptionHandler(BillingExceptionRefusedException.class)
+    public ResponseEntity<ApiError> billingExceptionRefused(BillingExceptionRefusedException e) {
+        return ResponseEntity.status(e.status()).body(ApiError.of(e.status(), e.code(), e.getMessage()));
+    }
+
+    @ExceptionHandler(BillingPortalRefusedException.class)
+    public ResponseEntity<ApiError> billingPortalRefused(BillingPortalRefusedException e) {
+        return ResponseEntity.status(e.status()).body(ApiError.of(e.status(), e.code(), e.getMessage()));
+    }
+
+    @ExceptionHandler(CheckoutRefusedException.class)
+    public ResponseEntity<ApiError> checkoutRefused(CheckoutRefusedException e) {
+        return ResponseEntity.status(e.status()).body(ApiError.of(e.status(), e.code(), e.getMessage()));
     }
 
     @ExceptionHandler(ConflictException.class)

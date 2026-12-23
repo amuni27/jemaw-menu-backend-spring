@@ -12,17 +12,19 @@ spring:
     driver-class-name: org.postgresql.Driver
   jpa:
     hibernate:
-      ddl-auto: update
+      # AGF-S1-08B: Flyway builds the schema; Hibernate only checks it and never changes it
+      ddl-auto: validate
     database-platform: org.hibernate.dialect.PostgreSQLDialect
     # AGF-S1-16: never log SQL in production
     show-sql: false
     properties:
       hibernate:
         format_sql: false
-  # Decision A covers development and test databases only. Production behaviour is unchanged (no production deployment
-  # exists yet); switching production to Flyway + validate is part of S1-08B's production scope.
+  # AGF-S1-08B: an empty database is built from db/migration. An existing database without Flyway history is refused;
+  # adopting one is a deliberate, rehearsed step (backup first): SPRING_FLYWAY_BASELINE_ON_MIGRATE=true for one start only.
   flyway:
-    enabled: false
+    enabled: true
+    baseline-on-migrate: false
 
 
 

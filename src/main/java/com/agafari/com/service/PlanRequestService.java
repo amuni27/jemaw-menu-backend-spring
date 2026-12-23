@@ -18,6 +18,7 @@ import com.agafari.com.exception.NotFoundException;
 import com.agafari.com.exception.PlanNotEnabledException;
 import com.agafari.com.exception.PlanRequestExistsException;
 import com.agafari.com.exception.PlanRequestVersionConflictException;
+import com.agafari.com.exception.SelfServiceRefusedException;
 import com.agafari.com.exception.SubscriptionExistsException;
 import com.agafari.com.jpa.entity.Business;
 import com.agafari.com.jpa.entity.BusinessSubscription;
@@ -31,7 +32,10 @@ import com.agafari.com.jpa.repository.PlanRequestRepository;
 import com.agafari.com.jpa.repository.SubscriptionPlanRepository;
 import com.agafari.com.jpa.repository.UserRepository;
 import com.agafari.com.security.AdminAuditService;
+import com.agafari.com.security.EmailVerificationService;
 import com.agafari.com.security.LogMasking;
+import com.agafari.com.billing.Market;
+import com.agafari.com.subscription.SubscriptionLifecycle;
 import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
@@ -82,13 +86,40 @@ public class PlanRequestService {
     private final MonetizationClock monetizationClock;
     private final TransactionTemplate transaction;
     private final Clock clock = Clock.systemUTC();
+    private final GrandfatheringService grandfathering;
+    private final EmailVerificationService emailVerification;
     private volatile boolean ownerPlansVisible;
+    private volatile boolean selfServiceEnabled;
+    private final SubscriptionLifecycle lifecycle;
+    private final PlanPriceService planPrices;
+    private final com.agafari.com.billing.PaymentReview paymentReview;
+    private final com.agafari.com.billing.RenewalStatus renewalStatus; // AGF SUB-R5-03-B
+    private final com.agafari.com.billing.CheckoutService checkouts; // AGF BE-F0
+    private final TrialService trials;
+    private final RestaurantCutOver cutOver;
+    private final PublishEligibility publishEligibility;
 
     public PlanRequestService(PlanRequestRepository requests, BusinessSubscriptionRepository subscriptions, MonetizationConfigRepository configs,
                               SubscriptionPlanRepository plans, BusinessRepository businesses, UserRepository users,
                               SubscriptionService subscriptionService, AdminAuditService audit, MonetizationLocks locks,
                               TrialExpirer trialExpirer, MonetizationClock monetizationClock, PlatformTransactionManager transactionManager,
-                              @Value("${app.monetization.owner-plans-visible:false}") boolean ownerPlansVisible) {
+                              @Value("${app.monetization.owner-plans-visible:false}") boolean ownerPlansVisible,
+                              GrandfatheringService grandfathering, EmailVerificationService emailVerification,
+                              @Value("${app.monetization.self-service-enabled:false}") boolean selfServiceEnabled, SubscriptionLifecycle lifecycle, PlanPriceService planPrices,
+                              com.agafari.com.billing.PaymentReview paymentReview, TrialService trials,
+                              RestaurantCutOver cutOver, PublishEligibility publishEligibility, com.agafari.com.billing.RenewalStatus renewalStatus,
+                              com.agafari.com.billing.CheckoutService checkouts) {
+        this.checkouts = checkouts;
+        this.renewalStatus = renewalStatus;
+        this.cutOver = cutOver;
+        this.publishEligibility = publishEligibility;
+        this.trials = trials;
+        this.planPrices = planPrices;
+        this.paymentReview = paymentReview;
+        this.lifecycle = lifecycle;
+        this.grandfathering = grandfathering;
+        this.emailVerification = emailVerification;
+        this.selfServiceEnabled = selfServiceEnabled;
         this.requests = requests;
         this.subscriptions = subscriptions;
         this.configs = configs;
@@ -102,6 +133,40 @@ public class PlanRequestService {
         this.monetizationClock = monetizationClock;
         this.transaction = new TransactionTemplate(transactionManager);
         this.ownerPlansVisible = ownerPlansVisible;
+    }
+
+    public boolean isOwnerPlansVisible() {
+        return ownerPlansVisible;
+    }
+
+    /** AGF Self-Service Phase A: owners start free plans themselves ({@code app.monetization.self-service-enabled}, default false). */
+    public boolean isSelfServiceEnabled() {
+        return selfServiceEnabled;
+    }
+
+    /** Tests only: the flag itself comes from configuration. */
+    public void setSelfServiceEnabled(boolean enabled) {
+        this.selfServiceEnabled = enabled;
+    }
+
+    /** AGF Self-Service Phase A (SS-2): verification is required only while it is operational (an email provider, D5). */
+    public boolean verificationRequired(String businessId) {
+        if (!emailVerification.operational()) return false;
+        return businesses.findById(businessId).flatMap(b -> users.findById(b.getOwner().getId())) // id only: no lazy loading outside a transaction
+                .map(u -> !emailVerification.verified(u)).orElse(true);
+    }
+
+    /**
+     * AGF BE-5a (register §49 Q3): restaurants created at or after this instant are new and must choose how to start;
+     * earlier ones (P-6) never are. Empty (the default): {@code selectionRequired} is absent. An invalid value stops startup.
+     */
+    public static Instant parseSelectionRequiredFrom(String value) {
+        return RestaurantCutOver.parse(value); // AGF BE-4: one definition, shared with the publish gate
+    }
+
+    /** Tests only: the cut-over itself comes from configuration (shared with the publish gate). */
+    public void setSelectionRequiredFrom(Instant from) {
+        cutOver.setFrom(from);
     }
 
     /** Tests only: the flag itself comes from configuration. */
@@ -120,16 +185,71 @@ public class PlanRequestService {
                 .filter(p -> config.models().contains(MonetizationModel.valueOf(p.getModel())))
                 .map(p -> new OwnerPlanView.Plan(p.getCode(), p.getModel(), p.getAdSource(), p.isPaid())).toList();
         Instant now = monetizationClock.now();
-        BusinessSubscription currentRow = subscriptions.findCurrentByBusinessId(businessId).filter(s -> s.isEffectivelyCurrent(now)).orElse(null);
+        // E4-M6: with transitions on, a grandfathered subscription past its approved end counts as ended here too
+        BusinessSubscription currentRow = subscriptions.findCurrentByBusinessId(businessId)
+                .filter(s -> s.isEffectivelyCurrent(now) && !grandfathering.effectivelyEnded(s, config)).orElse(null);
+        String timeZone = timeZoneOf(businessId);
         // E4-M5: a trial is shown as the trial block, not as a plan; the owner sees only its effective state
         OwnerPlanView.Subscription current = currentRow == null || currentRow.isTrial() ? null
                 : new OwnerPlanView.Subscription(currentRow.getPlanCode(), currentRow.getStatus(), currentRow.getPeriodEnd(),
-                        BusinessSubscription.MANUAL.equals(currentRow.getSource()) ? SubscriptionService.MANUAL_LABEL : null, outside(config, currentRow.getPlanCode()));
+                        ownerSourceLabel(currentRow), outside(config, currentRow.getPlanCode()),
+                        ownerGrandfathering(currentRow, config, now, timeZone), renewalStatus.graceUntil(currentRow), renewalStatus.pastDueSince(currentRow));
+        OwnerPlanView.EndedPlan endedPlan = currentRow != null ? null : grandfathering.endedPlan(businessId, config)
+                .map(e -> new OwnerPlanView.EndedPlan(e.planCode(), e.endedAt(), timeZone)).orElse(null);
         OwnerPlanView.Trial trial = current != null ? null : subscriptions.findFirstByBusinessIdAndSourceOrderByCreatedAtDesc(businessId, BusinessSubscription.TRIAL)
-                .map(t -> trialView(t, now, timeZoneOf(businessId))).orElse(null);
+                .map(t -> trialView(t, now, timeZone)).orElse(null);
         PlanRequestSummary pending = requests.findPendingByBusinessId(businessId).map(r -> summary(r, config)).orElse(null);
+        // AGF Self-Service Phase A: a free enabled plan can be started while there is no current subscription
+        OwnerPlanView.SelfService selfService = !selfServiceEnabled ? null : new OwnerPlanView.SelfService(
+                setting2 && currentRow == null && eligible.stream().anyMatch(p -> !p.paid()), verificationRequired(businessId));
+        OwnerPlanView.PaymentUnderReview review = paymentReview.current(businessId).orElse(null);
+        List<OwnerPlanView.Price> prices = priceView(businessId, config, now);
         return new OwnerPlanView(true, config.getSetting().name(), config.getVersion(), eligible, current, pending,
-                setting2 && currentRow == null && pending == null, trial != null, true, trial);
+                setting2 && currentRow == null && pending == null, trial != null, true, trial, endedPlan, selfService, prices,
+                review,
+                // AGF BE-1: present only while trials are enabled, so the response is unchanged with the flag off
+                trials.isEnabled() ? trials.eligibleForOwner(businessId, config, currentRow != null, pending != null) : null,
+                selectionRequired(businessId, currentRow != null || pending != null || review != null),
+                publishAllowed(businessId),
+                renewalStatus.of(businessId, currentRow, timeZone, now).orElse(null), // AGF SUB-R5-03-B
+                // AGF BE-F0: only beside the prices (billing-enabled requires prices-visible), so the view is unchanged while they're hidden
+                prices == null ? null : checkouts.checkoutAvailable(businessId));
+    }
+
+    /**
+     * AGF BE-5a (register §49): absent without a cut-over. A pending request or a payment under review counts as chosen;
+     * any earlier subscription or trial too (D-6: after it ended the owner gets a reminder, never "required" again).
+     */
+    /** AGF BE-5b: absent while the publish gate is off for this restaurant's market; otherwise the gate's own decision. */
+    private Boolean publishAllowed(String businessId) {
+        PublishEligibility.Decision decision = publishEligibility.decide(businessId);
+        return decision == PublishEligibility.Decision.NOT_GATED ? null : decision.allowed();
+    }
+
+    private Boolean selectionRequired(String businessId, boolean chosenNow) {
+        Instant from = cutOver.from();
+        if (from == null) return null;
+        if (chosenNow) return false;
+        Instant createdAt = businesses.findById(businessId).map(Business::getCreatedAt).orElse(null);
+        if (createdAt == null || createdAt.isBefore(from)) return false; // P-6: existing restaurants are never asked
+        return !subscriptions.existsByBusinessId(businessId);
+    }
+
+    /** AGF SUB-R3-02: null (absent from the response) unless prices are visible in the market of this restaurant's stored country. */
+    private List<OwnerPlanView.Price> priceView(String businessId, MonetizationConfig config, Instant now) {
+        if (!planPrices.isVisibleAnywhere()) return null;
+        Market market = businesses.findById(businessId).flatMap(b -> Market.fromCountry(b.getCountry())).filter(planPrices::isVisible).orElse(null);
+        if (market == null) return null;
+        return planPrices.currentPrices(market, config.models().stream().map(Enum::name).toList(), now).stream()
+                .map(p -> new OwnerPlanView.Price(p.getId(), p.getPlanCode(), p.getInterval(), p.getCurrency(), p.getAmountMinor())).toList();
+    }
+
+    public static final String OWNER_LABEL = "Started by you";
+
+    private static String ownerSourceLabel(BusinessSubscription s) {
+        if (BusinessSubscription.MANUAL.equals(s.getSource())) return SubscriptionService.MANUAL_LABEL;
+        if (BusinessSubscription.OWNER.equals(s.getSource())) return OWNER_LABEL;
+        return null;
     }
 
     public PlanRequestResponse request(String businessId, PlanRequestCreateRequest request, String ownerId, String ownerEmail) {
@@ -139,6 +259,7 @@ public class PlanRequestService {
         try {
             validateRequest(request);
             trialExpirer.expireDueOnTouch(businessId); // E4-M5: an effectively ended trial no longer blocks a request
+            grandfathering.expireDueOnTouch(businessId); // E4-M6 (flag on): neither does a grandfathered subscription past its end
             return transaction.execute(status -> {
                 locks.configShared();
                 locks.restaurant(businessId);
@@ -147,6 +268,11 @@ public class PlanRequestService {
                 if (config.getSetting() != MonetizationSetting.SETTING_2 || !config.models().contains(MonetizationModel.valueOf(request.planCode()))) {
                     throw new FieldValidationException(Map.of("planCode", "This plan isn't available for your restaurant"));
                 }
+                // AGF Self-Service Phase A: a free plan is started by the owner, not requested
+                if (selfServiceEnabled && plans.findById(request.planCode()).map(p -> !p.isPaid()).orElse(false)) {
+                    throw SelfServiceRefusedException.useSelfService();
+                }
+                lifecycle.materialize(businessId); // AGF SUB-R2-07: an effectively ended row no longer blocks
                 if (subscriptions.findCurrentByBusinessId(businessId).isPresent()) throw new SubscriptionExistsException();
                 if (requests.findPendingByBusinessId(businessId).isPresent()) throw new PlanRequestExistsException();
                 PlanRequest saved = requests.saveAndFlush(PlanRequest.pending(businessId, request.planCode(), config.getVersion(), now, ownerId));
@@ -220,6 +346,7 @@ public class PlanRequestService {
                 MonetizationConfig config = configs.findTopByOrderByVersionDesc().orElseThrow(MonetizationNotConfiguredException::new);
                 if (!config.getVersion().equals(request.expectedConfigVersion())) throw new ConfigVersionConflictException();
                 if (!config.models().contains(MonetizationModel.valueOf(pending.getPlanCode()))) throw new PlanNotEnabledException();
+                lifecycle.materialize(businessId); // AGF SUB-R2-07
                 if (subscriptions.findCurrentByBusinessId(businessId).isPresent()) throw new SubscriptionExistsException();
                 BusinessSubscription subscription = subscriptionService.recordWithinTransaction(businessId, pending.getPlanCode(),
                         config.getVersion(), request.periodEnd(), now, adminId, actor);
@@ -294,7 +421,16 @@ public class PlanRequestService {
         if (e instanceof PlanNotEnabledException) return "plan_not_enabled";
         if (e instanceof SubscriptionExistsException) return "subscription_exists";
         if (e instanceof PlanRequestExistsException) return "exists";
+        if (e instanceof SelfServiceRefusedException s) return s.auditReason();
         return null;
+    }
+
+    /** AGF E4-M6: the owner's grandfathering block (no admin data: no transition-date record or configuration version). */
+    private OwnerPlanView.Grandfathering ownerGrandfathering(BusinessSubscription s, MonetizationConfig config, Instant now, String timeZone) {
+        GrandfatheringService.Assessment a = grandfathering.assess(s, config);
+        if (!a.grandfathered()) return null;
+        Long daysLeft = a.until() == null ? null : (Math.max(0, java.time.Duration.between(now, a.until()).getSeconds()) + 86_399) / 86_400;
+        return new OwnerPlanView.Grandfathering(a.until(), daysLeft, grandfathering.isEnabled(), timeZone);
     }
 
     private String timeZoneOf(String businessId) {

@@ -47,7 +47,8 @@ public class SecurityConfig {
                                 "/api/demo/**", // only exists in -Pdemo builds (local demo outbox)
                                 "/actuator/**",
                                 "/venue/**",
-                                "/venue/items/**"
+                                "/venue/items/**",
+                                "/api/billing/webhooks/**" // AGF SUB-R4-07: authenticated by the provider's signature; 404 while billing is off
                         ).permitAll()
 
                         // owner APIs: restaurant owners only (AGF-S1-06); tenant ownership is checked in the services
@@ -59,7 +60,10 @@ public class SecurityConfig {
                                 "/api/user/**",
                                 "/api/specials/**", // AGF E4-M1: now refused by role, not only by the services
                                 "/api/category-specials/**",
-                                "/api/plan/**" // AGF E4-M4: owner plan view and requests (own restaurant from the token)
+                                "/api/billing/checkouts/**", // AGF SUB-R4-05: the owner's checkouts (own restaurant from the token, behind billing-enabled)
+                                "/api/billing/subscription/**", // AGF SUB-R2-11: the owner's scheduled changes (behind billing-enabled)
+                                "/api/plan/**", // AGF E4-M4: owner plan view and requests (own restaurant from the token)
+                                "/api/restaurant-ads/**" // AGF E4-M8: the owner's own ads (own restaurant from the token)
                         ).hasRole("VENUE")
 
                         // AGF E4-M1: Super Admin APIs, database-backed ADMIN role on every request

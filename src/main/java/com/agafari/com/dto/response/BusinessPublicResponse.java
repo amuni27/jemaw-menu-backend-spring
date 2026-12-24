@@ -1,5 +1,6 @@
 package com.agafari.com.dto.response;
 
+import com.fasterxml.jackson.annotation.JsonInclude;
 import lombok.Builder;
 import lombok.Data;
 
@@ -30,4 +31,7 @@ public class BusinessPublicResponse {
     private List<PublicBusinessHoursResponse> hours;
     /** AGF-S2-03 / S2-26: the restaurant's IANA time zone for its hours (Ethiopia: Africa/Addis_Ababa) */
     private String timeZone;
+    /** AGF-S2-41: the published palette's name; left out for Agafari Classic, so that response stays as it was */
+    @JsonInclude(JsonInclude.Include.NON_NULL)
+    private String menuPalette;
 }

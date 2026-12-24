@@ -123,6 +123,13 @@ public class ApiExceptionHandler {
                 .body(ApiError.of(HttpStatus.CONFLICT, ConfigVersionConflictException.CODE, e.getMessage()));
     }
 
+    // AGF-S2-41
+    @ExceptionHandler(MenuPaletteVersionConflictException.class)
+    public ResponseEntity<ApiError> menuPaletteVersionConflict(MenuPaletteVersionConflictException e) {
+        return ResponseEntity.status(HttpStatus.CONFLICT)
+                .body(ApiError.of(HttpStatus.CONFLICT, MenuPaletteVersionConflictException.CODE, e.getMessage()));
+    }
+
     // AGF E4-M3
     @ExceptionHandler(MonetizationNotConfiguredException.class)
     public ResponseEntity<ApiError> monetizationNotConfigured(MonetizationNotConfiguredException e) {

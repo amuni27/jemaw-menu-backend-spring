@@ -296,6 +296,18 @@ class EmailVerificationTest extends AbstractIntegrationTest {
         assertThat(output.getAll()).contains("event=email_verification.sent");
     }
 
+    /** AGF-S2-32 (PO T4): both failure paths log a random ID, without even a masked address. */
+    @Test
+    void failedDeliveriesAreLoggedWithARandomIdAndNoAddress(CapturedOutput output) throws Exception {
+        mailer.setFailing(true);
+        register("failing@verify.test").andExpect(status().isCreated());
+        resend(data.tenant("ev-fail")).andExpect(status().isServiceUnavailable());
+        for (int i = 0; i < 60 && output.getAll().split("email_verification.delivery_failed", -1).length < 3; i++) Thread.sleep(50);
+
+        List<String> lines = output.getAll().lines().filter(l -> l.contains("event=email_verification.delivery_failed")).toList();
+        assertThat(lines).hasSize(2).allSatisfy(l -> assertThat(l).containsPattern("deliveryId=[0-9a-f-]{36} errorClass=").doesNotContain("@", "email="));
+    }
+
     // ---------------------------------------------------------------- AC9: me reports the state
 
     @Test

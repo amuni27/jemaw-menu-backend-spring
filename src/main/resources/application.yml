@@ -43,9 +43,16 @@ app:
     expiresMinutes: 120
   baseDomain: ${APP_BASE_DOMAIN:agafarimenu.com}
   # AGF-S1-19: authentication rate limits (in memory, per application instance)
+  # AGF-S2-32: transactional email. Empty provider = nothing is sent; "resend" is the only provider. Production refuses to
+  # start unless these and the password-reset settings are complete (EmailSettings). The key is a secret: environment only.
+  email:
+    provider: ${APP_EMAIL_PROVIDER:}
+    api-key: ${APP_EMAIL_API_KEY:}
+    from: ${APP_EMAIL_FROM:}
+    reply-to: ${APP_EMAIL_REPLY_TO:}
   # AGF-S2-13A password reset. The secret is dedicated (not the JWT secret) and at least 32 characters; without a
   # valid one, reset is off: requests get the usual answer and nothing is sent. Links point at the frontend reset page
-  # and carry the token in the URL fragment. No email is sent until a provider is chosen (D5).
+  # and carry the token in the URL fragment. Sending also needs app.email below (AGF-S2-32).
   password-reset:
     secret: ${APP_PASSWORD_RESET_SECRET:}
     link-base-url: ${APP_PASSWORD_RESET_LINK_BASE_URL:}

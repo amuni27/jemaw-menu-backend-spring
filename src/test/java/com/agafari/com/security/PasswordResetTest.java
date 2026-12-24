@@ -135,6 +135,18 @@ class PasswordResetTest extends AbstractIntegrationTest {
         assertThat(elapsedMs).isLessThan(2000);
     }
 
+    /** AGF-S2-32 (PO T4): a failure is logged with a random ID, without even a masked address. */
+    @Test
+    void aFailedDeliveryIsLoggedWithARandomIdAndNoAddress(CapturedOutput output) throws Exception {
+        doAnswer(inv -> { throw new IllegalStateException("simulated outage for " + inv.getArgument(0)); }).when(mailer).sendResetLink(anyString(), anyString());
+        assertThat(forgot(owner.owner().getEmail(), "198.51.100.13").getResponse().getStatus()).isEqualTo(202);
+        for (int i = 0; i < 60 && !output.getAll().contains("password_reset.delivery_failed"); i++) Thread.sleep(50);
+
+        String line = output.getAll().lines().filter(l -> l.contains("event=password_reset.delivery_failed")).findFirst().orElseThrow();
+        assertThat(line).containsPattern("deliveryId=[0-9a-f-]{36} errorClass=IllegalStateException").doesNotContain("@", "email=");
+        assertThat(output.getAll()).as("unrelated accepted lines are unchanged").contains("event=password_reset.requested email=");
+    }
+
     // ------------------------------------------------------------------ reset
 
     @Test

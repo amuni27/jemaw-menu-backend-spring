@@ -8,7 +8,10 @@ import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.BeforeEach;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.junit.jupiter.api.extension.ExtendWith;
 import org.springframework.boot.builder.SpringApplicationBuilder;
+import org.springframework.boot.test.system.CapturedOutput;
+import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.context.ConfigurableApplicationContext;
 import org.springframework.core.io.ClassPathResource;
 import org.springframework.jdbc.core.JdbcTemplate;
@@ -26,6 +29,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
  * AGF-S1-08B: starts the real application with the prod profile alone (no test profile) on a throwaway database of its
  * own. Only the connection and dummy secrets are supplied; the schema settings come from {@code application-prod.yml}.
  */
+@ExtendWith(OutputCaptureExtension.class)
 class ProductionDatabaseStartTest extends AbstractIntegrationTest {
 
     private static final String DB = "s108b_prod_start";
@@ -93,12 +97,37 @@ class ProductionDatabaseStartTest extends AbstractIntegrationTest {
         assertThatThrownBy(() -> startProduction(ADOPT)).hasStackTraceContaining("missing column [logo_key]");
     }
 
+    /** AGF-S2-32: refused before a connection is opened, so the refusal can't migrate or change a database. */
+    @Test
+    void invalidEmailSettingsAreRefusedBeforeTheDatabaseIsOpened(CapturedOutput output) {
+        assertThatThrownBy(() -> startProduction("--app.email.api-key=", "--app.password-reset.link-base-url=http://PRIVATE-VALUE.test"))
+                .hasStackTraceContaining("APP_EMAIL_API_KEY").hasStackTraceContaining("APP_PASSWORD_RESET_LINK_BASE_URL")
+                .satisfies(e -> assertThat(stackTrace(e)).doesNotContain("PRIVATE-VALUE"));
+
+        String started = "The following 1 profile is active: \"prod\"";
+        assertThat(output.getAll()).contains(started).doesNotContain("PRIVATE-VALUE");
+        assertThat(output.getAll().substring(output.getAll().lastIndexOf(started))).as("no connection pool was started").doesNotContain("HikariPool", "Flyway");
+        assertThat(table("flyway_schema_history")).isFalse();
+        assertThat(count("select count(*) from information_schema.tables where table_schema = 'public'")).isZero();
+    }
+
+    private static String stackTrace(Throwable e) {
+        java.io.StringWriter out = new java.io.StringWriter();
+        e.printStackTrace(new java.io.PrintWriter(out));
+        return out.toString();
+    }
+
     private ConfigurableApplicationContext startProduction(String... extra) {
         List<String> args = new ArrayList<>(List.of("--server.port=0",
                 "--spring.datasource.url=" + url, "--spring.datasource.username=" + username, "--spring.datasource.password=" + password,
                 "--app.jwt.secret=test-only-jwt-secret-not-used-anywhere-else-0123456789",
                 "--cloudflare.accessKey=test-access-key", "--cloudflare.secretKey=test-secret-key", "--cloudflare.bucket=test-bucket",
-                "--cloudflare.endpoint=https://r2.test.invalid", "--cloudflare.publicBaseUrl=https://images.test.invalid"));
+                "--cloudflare.endpoint=https://r2.test.invalid", "--cloudflare.publicBaseUrl=https://images.test.invalid",
+                // AGF-S2-32: production requires complete email settings (synthetic; nothing is sent)
+                "--app.email.provider=resend", "--app.email.api-key=synthetic-email-key", "--app.email.from=Agafari <no-reply@mail.sender.test>",
+                "--app.password-reset.secret=synthetic-reset-secret-0123456789-abcdef",
+                "--app.password-reset.link-base-url=https://menu.site.test/auth/reset-password"));
+        for (String e : extra) args.removeIf(a -> a.startsWith(e.substring(0, e.indexOf('=') + 1))); // a repeated option would be joined, not replaced
         args.addAll(List.of(extra));
         return new SpringApplicationBuilder(AgafariMenuBackendApplication.class).profiles("prod").run(args.toArray(String[]::new));
     }

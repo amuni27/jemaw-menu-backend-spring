@@ -13,6 +13,7 @@ import org.springframework.boot.webmvc.test.autoconfigure.AutoConfigureMockMvc;
 import org.springframework.context.annotation.Import;
 import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
+import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MockMvc;
 import software.amazon.awssdk.services.s3.S3Client;
@@ -32,6 +33,10 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 @SpringBootTest
 @AutoConfigureMockMvc
 @ActiveProfiles({"prod", "test"})
+// AGF-S2-32: production requires complete email settings (synthetic). Verification stays unset, as in the first release.
+@TestPropertySource(properties = {"app.email.provider=resend", "app.email.api-key=synthetic-email-key", "app.email.from=no-reply@mail.sender.test",
+        "app.password-reset.link-base-url=https://menu.site.test/auth/reset-password",
+        "app.email-verification.secret=", "app.email-verification.link-base-url="})
 @Import({TestcontainersConfiguration.class, TestDataFactory.class})
 @ExtendWith(OutputCaptureExtension.class)
 class ProductionProfileTest {

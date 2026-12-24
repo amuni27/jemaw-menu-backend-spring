@@ -23,6 +23,7 @@ If a required value is missing, the application **fails at startup**. The error 
 | `PORT` | `8080` | `prod` |
 | `APP_JWT_EXPIRESMINUTES` | `120` | `prod` |
 | `APP_BASE_DOMAIN` | `agafarimenu.com` | all |
+| `APP_MENU_PALETTES_ENABLED` | `false` | all. Guest menu palettes (AGF-S2-41). While off, every menu shows Agafari Classic, publishing is refused and saved choices are kept. Turning it on in a shared environment needs Product Owner approval |
 | `SPRING_PROFILES_ACTIVE` | none | Set to `prod` in production |
 
 ## Transactional email (AGF-S2-32)
@@ -65,7 +66,7 @@ The schema comes from **Flyway** migrations in `src/main/resources/db/migration`
 - Files are applied in version order: `V1__baseline.sql`, then `V2__…`, `V3__…`. Each runs once per database and is recorded in `flyway_schema_history`.
 - **Never edit or delete a migration that a shared database (CI excepted) has applied.** Every schema change is a new, forward-only `V{n+1}__description.sql`, written so it also works on a database that was baselined at version 1 (same columns, see `ExistingDatabaseUpgradeTest`).
 - Entity changes must ship with a migration in the same commit; otherwise startup fails validation (by design).
-- Current versions: **V1** baseline (Decision A), **V2** menu-type seed (AGF-S1-09: the nine PO-1 types, insert-only, case-insensitive). **V3** restaurant location link (AGF-S2-12: nullable `business.location_url VARCHAR(2048)`, existing rows get NULL); **V4** restaurant country (AGF-S2-12 CR1: `business.country VARCHAR(2) NOT NULL DEFAULT 'ET'`, existing rows become ET); **V5** restaurant time zone (AGF-S2-26: `business.time_zone VARCHAR(64) NOT NULL DEFAULT 'Africa/Addis_Ababa'`); **V6** Amharic translations (AGF-S2-23: nullable `name_am` on menu, category and menu_item, `description_am` on menu_item); **V7** specials (AGF-S2-25: `special` table, one per dish, deleted with the dish; a trigger refuses a special whose restaurant differs from its dish's).
+- Current versions: **V1** baseline (Decision A), **V2** menu-type seed (AGF-S1-09: the nine PO-1 types, insert-only, case-insensitive). **V3** restaurant location link (AGF-S2-12: nullable `business.location_url VARCHAR(2048)`, existing rows get NULL); **V4** restaurant country (AGF-S2-12 CR1: `business.country VARCHAR(2) NOT NULL DEFAULT 'ET'`, existing rows become ET); **V5** restaurant time zone (AGF-S2-26: `business.time_zone VARCHAR(64) NOT NULL DEFAULT 'Africa/Addis_Ababa'`); **V6** Amharic translations (AGF-S2-23: nullable `name_am` on menu, category and menu_item, `description_am` on menu_item); **V7** specials (AGF-S2-25: `special` table, one per dish, deleted with the dish; a trigger refuses a special whose restaurant differs from its dish's); **V24** guest menu palettes (AGF-S2-41: `business_menu_palette` table, at most one row per restaurant, deleted with it; no row means Agafari Classic).
 - V1 is **provisional**: it is the schema Hibernate builds from today's entities. Until a shared non-development database exists it may still be corrected; after that it is frozen.
 - To start over locally, drop and recreate the development database; Flyway rebuilds it from V1.
 

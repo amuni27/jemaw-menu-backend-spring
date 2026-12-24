@@ -2,6 +2,7 @@ package com.agafari.com.controller;
 
 import com.agafari.com.dto.response.PublicBusinessMenuResponse;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.MenuPaletteService;
 import com.agafari.com.service.PublicMenuService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.http.ResponseEntity;
@@ -22,9 +23,12 @@ public class MenuPreviewController {
 
     private final PublicMenuService publicMenuService;
     private final CurrentUser currentUser;
+    private final MenuPaletteService palettes; // AGF-S2-41
 
     @GetMapping("/{menuId}/preview")
     public ResponseEntity<PublicBusinessMenuResponse> preview(@PathVariable String menuId) {
-        return ResponseEntity.ok(publicMenuService.getOwnerPreview(currentUser.businessId(), menuId));
+        PublicBusinessMenuResponse menu = publicMenuService.getOwnerPreview(currentUser.businessId(), menuId);
+        palettes.apply(menu); // AGF-S2-41: as guests see it
+        return ResponseEntity.ok(menu);
     }
 }

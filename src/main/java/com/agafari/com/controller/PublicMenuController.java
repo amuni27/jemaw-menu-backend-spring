@@ -5,6 +5,7 @@ import com.agafari.com.dto.response.MenuItemPublicResponse;
 import com.agafari.com.dto.response.PublicBusinessMenuResponse;
 import com.agafari.com.service.AgafariAdDelivery;
 import com.agafari.com.service.RestaurantAdDelivery;
+import com.agafari.com.service.MenuPaletteService;
 import com.agafari.com.service.MenuViewCounter;
 import com.agafari.com.service.PublicMenuService;
 import io.swagger.v3.oas.annotations.Operation;
@@ -21,6 +22,7 @@ public class PublicMenuController {
     private final MenuViewCounter menuViews; // AGF-S2-24
     private final AgafariAdDelivery ads; // AGF E4-M7
     private final RestaurantAdDelivery restaurantAds; // AGF E4-M8
+    private final MenuPaletteService palettes; // AGF-S2-41
 
     @GetMapping("/{businessId}/menu")
     public ResponseEntity<PublicBusinessMenuResponse> getBusinessMenu(@PathVariable String businessId) {
@@ -29,6 +31,7 @@ public class PublicMenuController {
         menuViews.record(menu.getBusiness().getId(), menu.getBusiness().getTimeZone());
         ads.serve(menu); // AGF E4-M7: one Agafari ad for an eligible Model 2 restaurant; never affects the menu
         restaurantAds.serve(menu); // AGF E4-M8: one of its own ads for an eligible Model 3 restaurant; never a second ad
+        palettes.apply(menu); // AGF-S2-41: the published palette's name; never affects the menu
         return ResponseEntity.ok(menu);
     }
 

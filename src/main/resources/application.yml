@@ -92,6 +92,9 @@ app:
     self-service-enabled: ${APP_MONETIZATION_SELF_SERVICE_ENABLED:false}
     trial-duration: ${APP_MONETIZATION_TRIAL_DURATION:P30D}
     trial-expiry-cron: ${APP_MONETIZATION_TRIAL_EXPIRY_CRON:0 0 2 * * *}
+  # AGF-S2-41: owners choose one approved guest menu palette only when this is true (default false; separate PO approval for
+  # any shared environment). While false every menu is Agafari Classic, publishing is refused and saved choices are kept.
+  menu-palettes-enabled: ${APP_MENU_PALETTES_ENABLED:false}
   # AGF-S2-22: email verification. Links work once a secret, a link address and a provider-backed mailer (D5) exist.
   # The publish gate also needs the explicit flag (default off): configuring a provider or secret never enables it.
   email-verification:

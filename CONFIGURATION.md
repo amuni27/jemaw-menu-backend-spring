@@ -25,6 +25,21 @@ If a required value is missing, the application **fails at startup**. The error 
 | `APP_BASE_DOMAIN` | `agafarimenu.com` | all |
 | `SPRING_PROFILES_ACTIVE` | none | Set to `prod` in production |
 
+## Transactional email (AGF-S2-32)
+
+Password-reset emails go through Resend's web API. With no provider set, nothing is sent and the application works as before. **The `prod` profile refuses to start unless every required value below is valid.** It checks before it opens the database, lists all problems by variable name and never prints a value. It can't tell whether the key works: only a real send can.
+
+| Variable | Secret? | In `prod` | Notes |
+|---|---|---|---|
+| `APP_EMAIL_PROVIDER` | No | Required: `resend` | Empty elsewhere = off. Refused in the demo |
+| `APP_EMAIL_API_KEY` | **Yes** | Required | A Resend key with sending access only, limited to the sender domain. Environment only |
+| `APP_EMAIL_FROM` | No | Required | One address, such as `Agafari <no-reply@your-domain>`, on a domain Agafari controls |
+| `APP_EMAIL_REPLY_TO` | No | Optional | One address |
+| `APP_PASSWORD_RESET_SECRET` | **Yes** | Required | At least 32 characters, different from `APP_JWT_SECRET`. Changing it cancels open reset links |
+| `APP_PASSWORD_RESET_LINK_BASE_URL` | No | Required | `https://<website>/auth/reset-password` |
+
+Verification emails are separate and **off** while `APP_EMAIL_VERIFICATION_SECRET` and `APP_EMAIL_VERIFICATION_LINK_BASE_URL` are empty. Setting both also makes checkout and plan requests require a verified email, so it needs a Product Owner decision. Production refuses to start with only one of them.
+
 ## Local development
 
 Pick one of these:

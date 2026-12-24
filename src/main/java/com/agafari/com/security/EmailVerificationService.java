@@ -1,5 +1,6 @@
 package com.agafari.com.security;
 
+import com.agafari.com.email.EmailDeliveryException;
 import com.agafari.com.exception.EmailDeliveryFailedException;
 import com.agafari.com.exception.EmailNotVerifiedException;
 import com.agafari.com.exception.EmailVerificationLinkException;
@@ -88,7 +89,7 @@ public class EmailVerificationService {
             try {
                 deliver(userId, email);
             } catch (RuntimeException e) {
-                log.warn("event=email_verification.delivery_failed email={} errorClass={}", LogMasking.maskEmail(email), e.getClass().getSimpleName());
+                log.warn("event=email_verification.delivery_failed deliveryId={} errorClass={}", EmailDeliveryException.deliveryIdOf(e), e.getClass().getSimpleName());
             }
         });
         if (TransactionSynchronizationManager.isSynchronizationActive()) {
@@ -116,7 +117,7 @@ public class EmailVerificationService {
             deliver(user.getId(), user.getEmail());
             return java.util.Optional.of(user.getEmail());
         } catch (RuntimeException e) {
-            log.warn("event=email_verification.delivery_failed email={} errorClass={}", LogMasking.maskEmail(user.getEmail()), e.getClass().getSimpleName());
+            log.warn("event=email_verification.delivery_failed deliveryId={} errorClass={}", EmailDeliveryException.deliveryIdOf(e), e.getClass().getSimpleName());
             throw new EmailDeliveryFailedException();
         }
     }

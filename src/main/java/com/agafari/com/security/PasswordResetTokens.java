@@ -46,16 +46,20 @@ public class PasswordResetTokens {
             @Value("${app.password-reset.secret:}") String secret,
             @Value("${app.jwt.secret}") String jwtSecret,
             @Value("${app.password-reset.token-ttl:30m}") Duration ttl) {
-        String reason = null;
-        if (secret == null || secret.isBlank()) reason = "APP_PASSWORD_RESET_SECRET is not set";
-        else if (secret.trim().length() < 32) reason = "APP_PASSWORD_RESET_SECRET is shorter than 32 characters";
-        else if (secret.trim().equals(jwtSecret == null ? null : jwtSecret.trim())) reason = "APP_PASSWORD_RESET_SECRET must differ from APP_JWT_SECRET";
-
+        String reason = secretProblem(secret, jwtSecret);
         this.key = reason == null ? secret.trim().getBytes(StandardCharsets.UTF_8) : null;
         this.ttl = ttl;
         if (reason != null) {
             log.warn("event=password_reset.disabled reason=\"{}\"", reason); // never the value
         }
+    }
+
+    /** Why this secret can't be used, or null. Never contains the value. Production startup checks it too (AGF-S2-32). */
+    public static String secretProblem(String secret, String jwtSecret) {
+        if (secret == null || secret.isBlank()) return "APP_PASSWORD_RESET_SECRET is not set";
+        if (secret.trim().length() < 32) return "APP_PASSWORD_RESET_SECRET is shorter than 32 characters";
+        if (secret.trim().equals(jwtSecret == null ? null : jwtSecret.trim())) return "APP_PASSWORD_RESET_SECRET must differ from APP_JWT_SECRET";
+        return null;
     }
 
     public boolean enabled() {

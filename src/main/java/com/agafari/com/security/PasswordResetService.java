@@ -1,5 +1,6 @@
 package com.agafari.com.security;
 
+import com.agafari.com.email.EmailDeliveryException;
 import com.agafari.com.exception.PasswordResetLinkException;
 import com.agafari.com.exception.PasswordResetUnavailableException;
 import com.agafari.com.jpa.entity.User;
@@ -57,7 +58,7 @@ public class PasswordResetService {
             try {
                 mailer.sendResetLink(to, link);
             } catch (RuntimeException e) {
-                log.warn("event=password_reset.delivery_failed email={} errorClass={}", LogMasking.maskEmail(to), e.getClass().getSimpleName());
+                log.warn("event=password_reset.delivery_failed deliveryId={} errorClass={}", EmailDeliveryException.deliveryIdOf(e), e.getClass().getSimpleName());
             }
         });
     }

@@ -43,7 +43,7 @@ The schema comes from **Flyway** migrations in `src/main/resources/db/migration`
 | default (development, PostgreSQL) | on, `baseline-on-migrate: true`, baseline version 1 | Fresh database: runs `V1__baseline.sql`. Existing development database built earlier by `ddl-auto`: recorded at version 1 **without** running V1, so its data stays. `FlywayBaselineGuard` stops startup if a non-empty database is not an Agafari database. |
 | test | on, no baseline | Built from the migrations on an empty database (Testcontainers) |
 | demo (H2) | off | Built from the entities (`create-drop`); PostgreSQL migrations are not used |
-| prod | **off (unchanged)** | `ddl-auto: update` as before. There is no production deployment yet; switching production is part of S1-08B's production scope. |
+| prod | on, `baseline-on-migrate: false` | An **empty** database is built from the migrations; Hibernate only validates it (`ddl-auto: validate`). A non-empty database without Flyway history is refused and left unchanged. Adopting one is a deliberate, rehearsed step after a backup: `SPRING_FLYWAY_BASELINE_ON_MIGRATE=true` for one start only (AGF-S1-08B). |
 
 **Ordering and upgrades:**
 

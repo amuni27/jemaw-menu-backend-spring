@@ -31,6 +31,14 @@ class ProductionDatabaseSettingsTest {
         assertThat(prod("spring.flyway.baseline-on-migrate")).isEqualTo(false);
     }
 
+    /** AGF-S2-70 */
+    @Test
+    void productionAlwaysUsesTwoDatabaseUsers() throws Exception {
+        assertThat(prod("app.database.separate-users")).isEqualTo(true);
+        assertThat(prod("app.database.owner-username")).hasToString("${DB_OWNER_USERNAME:}");
+        assertThat(prod("app.database.owner-password")).hasToString("${DB_OWNER_PASSWORD:}");
+    }
+
     private static Object prod(String key) throws Exception {
         List<PropertySource<?>> sources = new YamlPropertySourceLoader().load("prod", new ClassPathResource("application-prod.yml"));
         return sources.stream().map(s -> s.getProperty(key)).filter(Objects::nonNull).findFirst().orElse(null);

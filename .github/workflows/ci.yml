@@ -25,6 +25,8 @@ jobs:
 
       # Unit and integration tests. Testcontainers uses the runner's Docker; no real credentials are needed.
       - name: Build and run all tests
+        env:
+          AGAFARI_TEST_APPLICATION_USER: "true" # application code gets production's few database rights (AGF-S2-70)
         run: sh ./mvnw -B verify
 
       - name: Upload test reports

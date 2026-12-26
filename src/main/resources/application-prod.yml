@@ -47,6 +47,12 @@ management:
         enabled: true
 
 app:
+  # AGF-S2-70: DB_USERNAME is the application's own user, with few rights. The owner is set only for a release that changes
+  # the database; the start stops if one is needed, or if the application's user has too many rights
+  database:
+    separate-users: true
+    owner-username: ${DB_OWNER_USERNAME:}
+    owner-password: ${DB_OWNER_PASSWORD:}
   jwt:
     secret: ${APP_JWT_SECRET}
     expiresMinutes: ${APP_JWT_EXPIRESMINUTES:120}

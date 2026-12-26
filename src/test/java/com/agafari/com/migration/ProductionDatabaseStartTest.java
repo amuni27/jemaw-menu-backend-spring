@@ -32,7 +32,7 @@ import static org.assertj.core.api.Assertions.assertThatThrownBy;
 @ExtendWith(OutputCaptureExtension.class)
 class ProductionDatabaseStartTest extends AbstractIntegrationTest {
 
-    private static final String DB = "s108b_prod_start";
+    private static final String DB = "s108b_prod_start", APP = "s108b_app";
     private static final String ADOPT = "--spring.flyway.baseline-on-migrate=true"; // the documented one-time override
 
     @Autowired private DataSource dataSource;
@@ -47,6 +47,7 @@ class ProductionDatabaseStartTest extends AbstractIntegrationTest {
         username = pool.getUsername();
         password = pool.getPassword();
         admin.execute("drop database if exists " + DB + " with (force)");
+        admin.execute("drop role if exists " + APP);
         admin.execute("create database " + DB);
         prod = new JdbcTemplate(new DriverManagerDataSource(url, username, password));
     }
@@ -54,6 +55,7 @@ class ProductionDatabaseStartTest extends AbstractIntegrationTest {
     @AfterEach
     void dropDatabase() {
         admin.execute("drop database if exists " + DB + " with (force)");
+        admin.execute("drop role if exists " + APP);
     }
 
     @Test
@@ -119,7 +121,8 @@ class ProductionDatabaseStartTest extends AbstractIntegrationTest {
 
     private ConfigurableApplicationContext startProduction(String... extra) {
         List<String> args = new ArrayList<>(List.of("--server.port=0",
-                "--spring.datasource.url=" + url, "--spring.datasource.username=" + username, "--spring.datasource.password=" + password,
+                "--spring.datasource.url=" + url, "--spring.datasource.username=" + APP, "--spring.datasource.password=synthetic-app-password",
+                "--DB_OWNER_USERNAME=" + username, "--DB_OWNER_PASSWORD=" + password, // AGF-S2-70: a release
                 "--app.jwt.secret=test-only-jwt-secret-not-used-anywhere-else-0123456789",
                 "--cloudflare.accessKey=test-access-key", "--cloudflare.secretKey=test-secret-key", "--cloudflare.bucket=test-bucket",
                 "--cloudflare.endpoint=https://r2.test.invalid", "--cloudflare.publicBaseUrl=https://images.test.invalid",

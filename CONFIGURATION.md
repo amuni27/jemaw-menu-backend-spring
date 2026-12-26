@@ -15,6 +15,7 @@ If a required value is missing, the application **fails at startup**. The error 
 | `CLOUDFLARE_R2_BUCKET` | `cloudflare.bucket` | all | No | Use a different bucket per environment |
 | `CLOUDFLARE_R2_PUBLIC_BASE_URL` | `cloudflare.publicBaseUrl` | all | No | Public host that serves bucket objects |
 | `DB_HOST`, `DB_PORT`, `DB_NAME`, `DB_USERNAME` | `spring.datasource.url` / `username` | `prod` | `DB_USERNAME`: treat as sensitive | The default profile uses `localhost:5432/agafari_menu` with user `postgres` |
+| `DB_OWNER_USERNAME`, `DB_OWNER_PASSWORD` | `app.database.owner-*` | `prod`, only for a release that changes the database | **Yes** | See "Database users" |
 
 ## Optional environment variables
 
@@ -25,6 +26,21 @@ If a required value is missing, the application **fails at startup**. The error 
 | `APP_BASE_DOMAIN` | `agafarimenu.com` | all |
 | `APP_MENU_PALETTES_ENABLED` | `false` | all. Guest menu palettes (AGF-S2-41). While off, every menu shows Agafari Classic, publishing is refused and saved choices are kept. Turning it on in a shared environment needs Product Owner approval |
 | `SPRING_PROFILES_ACTIVE` | none | Set to `prod` in production |
+
+## Database users (AGF-S2-70)
+
+In `prod`, the application works with two PostgreSQL users.
+
+| User | Setting | Rights |
+|---|---|---|
+| Owner: the user the host creates with the database | `DB_OWNER_USERNAME`, `DB_OWNER_PASSWORD` | Builds and owns the tables. Set it only for a release that changes the database, then remove it and deploy again |
+| Application | `DB_USERNAME`, `DB_PASSWORD` | Choose the name and password yourself. Reads and writes rows as listed in `DatabaseRights`; it can't change, empty or drop tables |
+
+- **With the owner set**, the start creates the application's user if it's missing, migrates, and sets that user's password and exact rights.
+- **Without it**, the start only checks. It stops, changing nothing, if a migration is waiting or if the application's user has too many or too few rights.
+- **New table:** add it to `DatabaseRights`. `DatabaseRightsTest` fails until you do.
+- **Locked rows:** `select ... for update` and `for share` need an update right on one column. For tables that never change, `DatabaseRights` names that column; the trigger still refuses the change.
+- `app.database.separate-users` is on only in `prod`. Never turn it off there. Development, tests and the demo use one user as before.
 
 ## Transactional email (AGF-S2-32)
 

@@ -16,6 +16,8 @@ spring:
     baseline-on-migrate: false
 
 app:
+  database: # AGF-S2-70: one user here, also in tests that layer this profile on prod; DatabaseUsersTest starts prod alone
+    separate-users: false
   jwt:
     secret: test-only-jwt-secret-not-used-anywhere-else-0123456789
   password-reset:

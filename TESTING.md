@@ -24,6 +24,10 @@ AGAFARI_TEST_DB_PASSWORD=postgres \
 sh ./mvnw verify
 ```
 
+### With production's database rights
+
+`AGAFARI_TEST_APPLICATION_USER=true` runs application code as a database user with production's few rights (AGF-S2-70), while the tests' own statements keep the owner. CI always uses it, so a statement the application isn't allowed to run fails there. A transaction that a test opens itself stays with the owner. It creates the user `agafari_test_application` on the server.
+
 Without Docker and without these variables, integration tests fail with `Could not find a valid Docker environment`.
 
 ## Test types

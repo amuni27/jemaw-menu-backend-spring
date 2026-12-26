@@ -4,6 +4,7 @@ package com.agafari.com.security;
 import com.agafari.com.exception.NotFoundException;
 import com.agafari.com.service.JwtService;
 import com.agafari.com.service.UserDetailsService;
+import io.jsonwebtoken.Claims;
 import io.jsonwebtoken.JwtException;
 import jakarta.servlet.FilterChain;
 import jakarta.servlet.ServletException;
@@ -62,8 +63,11 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // Expected token failures leave the request anonymous; the entry point then answers 401 (AGF-S1-07).
         // They are logged at WARN by reason only: never the token, and no stack trace.
         String email;
+        String userId;
         try {
-            email = jwtService.extractSubject(authHeader.substring(7));
+            Claims claims = jwtService.extractAllClaims(authHeader.substring(7));
+            email = claims.getSubject();
+            userId = claims.get("userId", String.class);
         } catch (JwtException | IllegalArgumentException e) {
             log.warn("event=auth.token_rejected reason={}", e.getClass().getSimpleName());
             SecurityContextHolder.clearContext();
@@ -79,6 +83,14 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             } catch (NotFoundException | UsernameNotFoundException e) {
                 // Signed token whose subject no longer matches a user (deleted account or changed email)
                 log.warn("event=auth.token_rejected reason=unknown_subject");
+                filterChain.doFilter(request, response);
+                return;
+            }
+
+            // AGF-S2-63: the email may have passed to another account since the token was issued. Checked before the account
+            // status, so a token for another account learns nothing about it.
+            if (!(user instanceof AppUserDetails account) || !account.getId().equals(userId)) {
+                log.warn("event=auth.token_rejected reason=account_mismatch");
                 filterChain.doFilter(request, response);
                 return;
             }

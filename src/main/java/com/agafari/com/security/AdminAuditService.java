@@ -18,6 +18,7 @@ import java.time.Clock;
 public class AdminAuditService {
 
     public static final String BOOTSTRAP_CREATED = "ADMIN_BOOTSTRAP_CREATED";
+    public static final String PASSWORD_RESET = "ADMIN_PASSWORD_RESET";
     public static final String LOGIN_SUCCEEDED = "ADMIN_LOGIN_SUCCEEDED";
     public static final String LOGIN_FAILED = "ADMIN_LOGIN_FAILED";
     public static final String SYSTEM = "system";

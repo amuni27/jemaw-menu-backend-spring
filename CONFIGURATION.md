@@ -41,6 +41,17 @@ Password-reset emails go through Resend's web API. With no provider set, nothing
 
 Verification emails are separate and **off** while `APP_EMAIL_VERIFICATION_SECRET` and `APP_EMAIL_VERIFICATION_LINK_BASE_URL` are empty. Setting both also makes checkout and plan requests require a verified email, so it needs a Product Owner decision. Production refuses to start with only one of them.
 
+## First Super Admin (AGF-S2-66)
+
+Created once, at startup, and only while no Super Admin exists. An existing account is never promoted, and no password is ever reset.
+
+| Variable | In `prod` | Elsewhere |
+|---|---|---|
+| `APP_ADMIN_BOOTSTRAP_EMAIL` | Optional. Alone, it creates the account with a random password nobody knows; the admin then sets their own with "Forgot password" on the website. An invalid address, or one that already has an account, stops the start. Remove it afterwards | Needs the password too, and a profile that authorizes it (`app.admin.bootstrap.environment-authorized`) |
+| `APP_ADMIN_BOOTSTRAP_PASSWORD` | **Never.** Stops the start | **Secret.** Environment only |
+
+Whoever can read that mailbox can become Super Admin, so it needs its own two-step sign-in. Admins sign in at `/super-admin/login`. A Super Admin's password reset is recorded in the audit log.
+
 ## Local development
 
 Pick one of these:

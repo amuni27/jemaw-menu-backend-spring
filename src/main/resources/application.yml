@@ -59,6 +59,7 @@ app:
     token-ttl: 30m
   # AGF E4-M1: Super Admin. Admin tokens are short-lived. The first admin is created at startup only where a local/test
   # profile turns the authorization flag on (never here or in prod) and both APP_ADMIN_BOOTSTRAP_* variables are set.
+  # AGF-S2-66: in prod, the email alone creates it, without a known password; a password there stops the start.
   admin:
     jwt-expires-minutes: 30
     bootstrap:

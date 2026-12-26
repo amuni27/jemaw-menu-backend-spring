@@ -7,12 +7,13 @@ import com.agafari.com.support.AbstractIntegrationTest;
 import com.agafari.com.support.TestDataFactory.Tenant;
 import org.junit.jupiter.api.Test;
 import org.springframework.beans.factory.annotation.Autowired;
+import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.http.MediaType;
 
 import java.util.UUID;
 
 import static org.assertj.core.api.Assertions.assertThat;
-import static org.hamcrest.Matchers.contains;
+import static org.assertj.core.api.Assertions.assertThatThrownBy;
 import static org.hamcrest.Matchers.hasSize;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.patch;
@@ -21,7 +22,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 
 /**
  * AGF-S2-03 (found during the demo check): editing hours must replace the week, not add to it,
- * so guests see the current hours. Duplicates stored by the old behavior are resolved to the newest row per day.
+ * so guests see the current hours. AGF-S2-64: the database refuses the same day twice.
  */
 class BusinessHoursUpdateTest extends AbstractIntegrationTest {
 
@@ -87,27 +88,18 @@ class BusinessHoursUpdateTest extends AbstractIntegrationTest {
     }
 
     @Test
-    void guestsSeeTheNewestRowWhenOldDuplicatesAreStored() throws Exception {
+    void theSameDayCantBeStoredTwice() {
         Tenant owner = data.tenant("alpha");
-        data.hours(owner); // older: every day 09:00-17:00
-        BusinessHours newer = new BusinessHours();
-        newer.setId(UUID.randomUUID().toString());
-        newer.setBusiness(owner.business());
-        newer.setDayOfWeek(DayOfWeekEnum.MONDAY);
-        newer.setOpen(true);
-        newer.setStartTime("07:00");
-        newer.setEndTime("23:00");
-        hoursRepo.save(newer); // a duplicate Monday saved later, as the old update behavior left them
+        data.hours(owner);
+        BusinessHours again = new BusinessHours();
+        again.setId(UUID.randomUUID().toString());
+        again.setBusiness(owner.business());
+        again.setDayOfWeek(DayOfWeekEnum.MONDAY);
+        again.setOpen(true);
+        again.setStartTime("07:00");
+        again.setEndTime("23:00");
 
-        mockMvc.perform(get("/venue/{id}/menu", owner.businessId()))
-                .andExpect(jsonPath("$.business.hours", hasSize(7)))
-                .andExpect(jsonPath("$.business.hours[*].dayOfWeek").value(contains(
-                        "MONDAY", "TUESDAY", "WEDNESDAY", "THURSDAY", "FRIDAY", "SATURDAY", "SUNDAY")))
-                .andExpect(jsonPath("$.business.hours[0].startTime").value("07:00"))
-                .andExpect(jsonPath("$.business.hours[1].startTime").value("09:00"));
-
-        // The next edit cleans the duplicates up
-        edit(owner, week("08:00", "22:00"));
+        assertThatThrownBy(() -> hoursRepo.saveAndFlush(again)).isInstanceOf(DataIntegrityViolationException.class); // AGF-S2-64: V26
         assertThat(rowsFor(owner)).isEqualTo(7);
     }
 }

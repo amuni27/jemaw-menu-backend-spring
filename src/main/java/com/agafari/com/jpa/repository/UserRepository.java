@@ -1,7 +1,9 @@
 package com.agafari.com.jpa.repository;
 
 import com.agafari.com.jpa.entity.User;
+import jakarta.persistence.LockModeType;
 import org.springframework.data.jpa.repository.JpaRepository;
+import org.springframework.data.jpa.repository.Lock;
 import org.springframework.data.repository.query.Param;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.jpa.repository.Modifying;
@@ -10,6 +12,11 @@ import java.util.Optional;
 
 public interface UserRepository extends JpaRepository<User, String> {
     Optional<User> findByEmail(String email);
+
+    /** AGF-S2-69: the account row, locked until the transaction ends. */
+    @Lock(LockModeType.PESSIMISTIC_WRITE)
+    @Query("select u from User u where u.id = :id")
+    Optional<User> findByIdForUpdate(@Param("id") String id);
 
     /** AGF-S2-13A: changes the hash only if it is still {@code expectedHash}; returns the number of rows changed (0 or 1). */
     @Modifying(clearAutomatically = true, flushAutomatically = true)

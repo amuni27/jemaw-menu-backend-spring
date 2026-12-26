@@ -15,7 +15,9 @@ import org.springframework.core.env.Environment;
 import org.springframework.test.context.ActiveProfiles;
 import org.springframework.test.context.TestPropertySource;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
+import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MockMvc;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 import software.amazon.awssdk.services.s3.S3Client;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
@@ -23,6 +25,7 @@ import static org.assertj.core.api.Assertions.assertThat;
 import static org.hamcrest.Matchers.containsString;
 import static org.hamcrest.Matchers.not;
 import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.get;
+import static org.springframework.test.web.servlet.request.MockMvcRequestBuilders.post;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.content;
 import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.status;
 
@@ -62,6 +65,21 @@ class ProductionProfileTest {
         mockMvc.perform(get("/venue/{id}/menu", owner.businessId())).andExpect(status().isOk());
 
         assertThat(output.getAll()).doesNotContain("Hibernate:", "select ");
+    }
+
+    // AGF-S2-69 AC11: this start has no APP_ADMIN_TWO_STEP_SECRET
+    @Test
+    void withoutTheTwoStepSecretOnlySuperAdminSignInIsRefused() throws Exception {
+        String admin = data.admin("no-secret").getEmail();
+        String owner = data.tenant("no-secret-owner").owner().getEmail();
+        mockMvc.perform(signIn("/api/auth/login", owner, TestDataFactory.PASSWORD)).andExpect(status().isOk());
+        mockMvc.perform(signIn("/api/admin/auth/login", admin, "Wrong-Passw0rd!")).andExpect(status().isBadRequest());
+        mockMvc.perform(signIn("/api/admin/auth/login", admin, TestDataFactory.PASSWORD))
+                .andExpect(status().isServiceUnavailable()).andExpect(content().string(containsString("TWO_STEP_UNAVAILABLE")));
+    }
+
+    private static MockHttpServletRequestBuilder signIn(String path, String email, String password) {
+        return post(path).contentType(MediaType.APPLICATION_JSON).content("{\"email\":\"" + email + "\",\"password\":\"" + password + "\"}");
     }
 
     @Test

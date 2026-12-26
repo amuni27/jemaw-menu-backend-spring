@@ -1,9 +1,12 @@
 package com.agafari.com.controller;
 
+import com.agafari.com.dto.request.AdminTwoStepRequest;
 import com.agafari.com.dto.request.AuthLoginRequest;
 import com.agafari.com.dto.response.AdminLoginResponse;
+import com.agafari.com.dto.response.AdminTwoStepResponse;
 import com.agafari.com.exception.BadRequestException;
 import com.agafari.com.security.AdminAuthService;
+import com.agafari.com.security.AdminTwoStepService;
 import com.agafari.com.security.AuthRateLimiter;
 import jakarta.servlet.http.HttpServletRequest;
 import jakarta.validation.Valid;
@@ -22,6 +25,13 @@ public class AdminAuthController {
 
     private final AdminAuthService adminAuth;
     private final AuthRateLimiter rateLimiter;
+    private final AdminTwoStepService twoStep;
+
+    /** AGF-S2-69: the second step (the ticket from the first one is required; tries are limited per admin). */
+    @PostMapping("/two-step")
+    public AdminTwoStepResponse twoStep(@RequestBody AdminTwoStepRequest req) {
+        return twoStep.finish(req.ticket(), req.code());
+    }
 
     @PostMapping("/login")
     public ResponseEntity<AdminLoginResponse> login(@Valid @RequestBody AuthLoginRequest req, HttpServletRequest http) {

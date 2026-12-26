@@ -15,6 +15,8 @@ import java.util.Date;
 @Service
 public class JwtService {
 
+    public static final String TWO_STEP_CLAIM = "twoStep";
+
     private final SecretKey key;
     private final long expiresMinutes;
 
@@ -39,6 +41,15 @@ public class JwtService {
 
     /** AGF E4-M1: the same token with its own lifetime (Super Admin tokens are short-lived). */
     public String signToken(String email, String userId, String businessId, String role, java.time.Duration lifetime) {
+        return sign(email, userId, businessId, role, lifetime, false);
+    }
+
+    /** AGF-S2-69: a Super Admin token issued after the second sign-in step. */
+    public String signTwoStepToken(String email, String userId, String role, java.time.Duration lifetime) {
+        return sign(email, userId, null, role, lifetime, true);
+    }
+
+    private String sign(String email, String userId, String businessId, String role, java.time.Duration lifetime, boolean twoStep) {
         Instant now = Instant.now();
         Instant exp = now.plus(lifetime);
 
@@ -47,6 +58,7 @@ public class JwtService {
                 .claim("userId", userId)
                 .claim("businessId", businessId)
                 .claim("role", role)
+                .claim(TWO_STEP_CLAIM, twoStep ? true : null) // absent unless true
                 .issuedAt(Date.from(now))
                 .expiration(Date.from(exp))
                 .signWith(key) // jjwt picks HS256 automatically for HMAC key

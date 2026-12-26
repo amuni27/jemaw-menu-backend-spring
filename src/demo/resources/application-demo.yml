@@ -34,6 +34,8 @@ app:
   admin: # AGF E4-M1: explicitly authorizes the first-admin bootstrap in this local/test profile (credentials: env only)
     bootstrap:
       environment-authorized: true
+    two-step: # AGF-S2-69: off here; no real data
+      required: ${APP_ADMIN_TWO_STEP_REQUIRED:false}
   # AGF-S2-22: verification links open the local frontend; APP_EMAIL_VERIFICATION_SECRET comes from the environment
   email-verification:
     link-base-url: ${APP_EMAIL_VERIFICATION_LINK_BASE_URL:http://localhost:5175/auth/verify-email}

@@ -62,6 +62,13 @@ app:
   # AGF-S2-66: in prod, the email alone creates it, without a known password; a password there stops the start.
   admin:
     jwt-expires-minutes: 30
+    # AGF-S2-69: Super Admins sign in with a second step. With the prod profile it is always on, whatever "required" says.
+    # The secret (32+ characters, different from the others) encrypts the authenticator keys; without it, only Super Admin
+    # sign-in is refused. APP_ADMIN_TWO_STEP_RESET_EMAIL removes one admin's second step once, for a lost phone.
+    two-step:
+      required: ${APP_ADMIN_TWO_STEP_REQUIRED:true}
+      secret: ${APP_ADMIN_TWO_STEP_SECRET:}
+      reset-email: ${APP_ADMIN_TWO_STEP_RESET_EMAIL:}
     bootstrap:
       environment-authorized: false
       email: ${APP_ADMIN_BOOTSTRAP_EMAIL:}

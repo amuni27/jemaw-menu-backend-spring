@@ -23,6 +23,8 @@ import java.util.Optional;
  * AGF E4-M1: Super Admin sign-in. Only ACTIVE admins succeed. A wrong password, an unknown email and a non-admin account
  * get the same answer (the endpoint doesn't reveal who is an admin); an inactive admin is told only after a correct
  * password (as S1-07). Every attempt is audited without secrets. Tokens are short-lived.
+ * <p>
+ * AGF-S2-69: where a second step is required, a right password only leads to it ({@link AdminTwoStepService}).
  */
 @Slf4j
 @Service
@@ -34,15 +36,20 @@ public class AdminAuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final AdminAuditService audit;
+    private final AdminTwoStepCrypto twoStepCrypto;
+    private final AdminTwoStepService twoStep;
     private final Duration tokenLifetime;
     private final String timingHash; // compared against when the account is unknown, so timing reveals nothing
 
     public AdminAuthService(UserRepository users, PasswordEncoder passwordEncoder, JwtService jwtService, AdminAuditService audit,
+                            AdminTwoStepCrypto twoStepCrypto, AdminTwoStepService twoStep,
                             @Value("${app.admin.jwt-expires-minutes:30}") long tokenMinutes) {
         this.users = users;
         this.passwordEncoder = passwordEncoder;
         this.jwtService = jwtService;
         this.audit = audit;
+        this.twoStepCrypto = twoStepCrypto;
+        this.twoStep = twoStep;
         this.tokenLifetime = Duration.ofMinutes(tokenMinutes);
         this.timingHash = passwordEncoder.encode(java.util.UUID.randomUUID().toString());
     }
@@ -66,10 +73,15 @@ public class AdminAuthService {
             throw new AccountInactiveException();
         }
 
+        if (twoStepCrypto.required()) {
+            log.info("event=admin.login.password_accepted userId={}", admin.getId());
+            return new AdminLoginResponse(null, null, twoStep.challenge(admin));
+        }
+
         audit.success(AdminAuditService.LOGIN_SUCCEEDED, admin.getId(), label, null, null);
         log.info("event=admin.login.success userId={}", admin.getId());
         String token = jwtService.signToken(admin.getEmail(), admin.getId(), null, admin.getRole().name(), tokenLifetime);
-        return new AdminLoginResponse(token, summary(admin));
+        return new AdminLoginResponse(token, summary(admin), null);
     }
 
     public static AdminSummary summary(User admin) {

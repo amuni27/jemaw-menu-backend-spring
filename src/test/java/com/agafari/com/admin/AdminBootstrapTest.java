@@ -91,6 +91,54 @@ class AdminBootstrapTest extends AbstractIntegrationTest {
         assertThat(admins()).isEmpty();
     }
 
+    // AGF-S2-66 AC2: a password never belongs in production's settings, with or without an email
+    @Test
+    void inProductionAPasswordIsRefused() {
+        for (String email : List.of(randomEmail(), "")) {
+            assertThatThrownBy(() -> bootstrap.bootstrap(email, randomStrongPassword(), false, true))
+                    .isInstanceOf(IllegalStateException.class).hasMessageContaining("APP_ADMIN_BOOTSTRAP_PASSWORD is not allowed in production");
+        }
+        assertThat(admins()).isEmpty();
+    }
+
+    // AGF-S2-66: without the setting, production starts as before
+    @Test
+    void inProductionNothingHappensWithoutAnEmail() {
+        assertThat(bootstrap.bootstrap(" ", "", false, true)).isEqualTo(AdminBootstrap.Result.NOT_REQUESTED);
+        assertThat(admins()).isEmpty();
+    }
+
+    // AGF-S2-66 AC4
+    @Test
+    void inProductionAnExistingOwnerIsNeverPromoted() {
+        Tenant owner = data.tenant("bootstrap-owner");
+        String hash = owner.owner().getPasswordHash();
+        assertThatThrownBy(() -> bootstrap.bootstrap(owner.owner().getEmail(), "", false, true))
+                .isInstanceOf(IllegalStateException.class).hasMessageContaining("already belongs to an account");
+        User unchanged = users.findById(owner.owner().getId()).orElseThrow();
+        assertThat(unchanged.getRole()).isEqualTo(UserRole.VENUE);
+        assertThat(unchanged.getPasswordHash()).isEqualTo(hash);
+        assertThat(admins()).isEmpty();
+    }
+
+    // AGF-S2-66 AC5
+    @Test
+    void inProductionAnInvalidAddressIsRefusedWithoutShowingIt(CapturedOutput output) {
+        for (String email : List.of("po-at-agafari", "po@agafari", "Po <po@agafari.test>", "po@agafari.test,other@agafari.test")) {
+            assertThatThrownBy(() -> bootstrap.bootstrap(email, "", false, true))
+                    .isInstanceOf(IllegalStateException.class).hasMessage("APP_ADMIN_BOOTSTRAP_EMAIL is not a valid email address");
+            assertThat(output.getAll()).doesNotContain(email);
+        }
+        assertThat(admins()).isEmpty();
+    }
+
+    // AGF-S2-66 AC9
+    @Test
+    void outsideProductionAnEmailAloneStillDoesNothing() {
+        assertThat(bootstrap.bootstrap(randomEmail(), "", true, false)).isEqualTo(AdminBootstrap.Result.NOT_REQUESTED);
+        assertThat(admins()).isEmpty();
+    }
+
     @Test
     void sc1RefusedWithoutExplicitAuthorizationEvenWhenNotProd() {
         assertThatThrownBy(() -> bootstrap.bootstrap(randomEmail(), randomStrongPassword(), false, false))

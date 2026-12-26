@@ -41,6 +41,11 @@ public final class EmailSettings {
         this.replyTo = replyTo;
     }
 
+    /** Whether this is one plain address, such as {@code name@example.com}, that fits an account. */
+    public static boolean isAddress(String value) {
+        return value.length() <= 255 && ADDRESS.matcher(value).matches();
+    }
+
     /** The settings, or an {@link IllegalStateException} listing every problem. */
     public static EmailSettings from(Environment env) {
         List<String> problems = problems(env);

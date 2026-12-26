@@ -1,5 +1,6 @@
 package com.agafari.com.security;
 
+import com.agafari.com.email.EmailSettings;
 import com.agafari.com.enums.UserRole;
 import com.agafari.com.enums.UserStatus;
 import com.agafari.com.jpa.entity.User;
@@ -15,16 +16,22 @@ import org.springframework.stereotype.Component;
 import org.springframework.transaction.PlatformTransactionManager;
 import org.springframework.transaction.support.TransactionTemplate;
 
+import java.security.SecureRandom;
 import java.time.Instant;
+import java.util.Base64;
 import java.util.Locale;
 import java.util.UUID;
 
 /**
- * AGF E4-M1: creates the first Super Admin during startup (before the web server starts), once. Runs only when the environment is explicitly authorized
- * ({@code app.admin.bootstrap.environment-authorized}, set only in local/test profile files), the {@code prod} profile is
- * not active, and both {@code APP_ADMIN_BOOTSTRAP_EMAIL} and {@code APP_ADMIN_BOOTSTRAP_PASSWORD} are set. It never resets
- * a password, never promotes an existing account and never creates a second admin. Refusals stop the startup.
- * Credentials come only from the environment; the password is never logged and the email only masked.
+ * AGF E4-M1: creates the first Super Admin during startup (before the web server starts), once. Outside production it runs only
+ * when the environment is explicitly authorized ({@code app.admin.bootstrap.environment-authorized}, set only in local/test
+ * profile files) and both {@code APP_ADMIN_BOOTSTRAP_EMAIL} and {@code APP_ADMIN_BOOTSTRAP_PASSWORD} are set.
+ * <p>
+ * AGF-S2-66: with the {@code prod} profile, the email alone creates the admin with a random password nobody knows; the admin
+ * sets their own with "Forgot password". A password in production's settings is refused.
+ * <p>
+ * It never resets a password, never promotes an existing account and never creates a second admin. Refusals stop the startup.
+ * The password is never logged and the email only masked.
  */
 @Slf4j
 @Component
@@ -64,23 +71,44 @@ public class AdminBootstrap implements SmartInitializingSingleton {
     }
 
     public Result bootstrap(String rawEmail, String rawPassword, boolean authorized, boolean prodProfile) {
+        if (prodProfile) return bootstrapInProduction(rawEmail, rawPassword);
         if (isBlank(rawEmail) || isBlank(rawPassword)) return Result.NOT_REQUESTED;
-        if (prodProfile) throw refused("Admin bootstrap is not allowed in production");
         if (!authorized) throw refused("Admin bootstrap is not authorized in this environment");
 
-        String normalized = rawEmail.trim().toLowerCase(Locale.ROOT);
-        return transaction.execute(status -> create(normalized, rawPassword));
+        return transaction.execute(status -> {
+            if (alreadyBootstrapped()) return Result.ALREADY_BOOTSTRAPPED;
+            if (!new StrongPasswordValidator().isValid(rawPassword, null)) {
+                throw refused("The bootstrap password doesn't meet the password policy");
+            }
+            return create(rawEmail, rawPassword);
+        });
     }
 
-    private Result create(String normalized, String rawPassword) {
-        if (users.existsByRole(UserRole.ADMIN)) {
-            log.info("event=admin.bootstrap.skipped reason=already_bootstrapped");
-            return Result.ALREADY_BOOTSTRAPPED;
-        }
+    private Result bootstrapInProduction(String rawEmail, String rawPassword) {
+        if (!isBlank(rawPassword)) throw refused("APP_ADMIN_BOOTSTRAP_PASSWORD is not allowed in production");
+        if (isBlank(rawEmail)) return Result.NOT_REQUESTED;
+        return transaction.execute(status -> {
+            if (alreadyBootstrapped()) return Result.ALREADY_BOOTSTRAPPED;
+            if (!EmailSettings.isAddress(rawEmail.trim())) throw refused("APP_ADMIN_BOOTSTRAP_EMAIL is not a valid email address");
+            return create(rawEmail, unknownPassword());
+        });
+    }
+
+    private boolean alreadyBootstrapped() {
+        if (!users.existsByRole(UserRole.ADMIN)) return false;
+        log.info("event=admin.bootstrap.skipped reason=already_bootstrapped");
+        return true;
+    }
+
+    private static String unknownPassword() {
+        byte[] random = new byte[32];
+        new SecureRandom().nextBytes(random);
+        return Base64.getEncoder().encodeToString(random);
+    }
+
+    private Result create(String rawEmail, String rawPassword) {
+        String normalized = rawEmail.trim().toLowerCase(Locale.ROOT);
         if (users.findByEmail(normalized).isPresent()) throw refused("The bootstrap email already belongs to an account");
-        if (!new StrongPasswordValidator().isValid(rawPassword, null)) {
-            throw refused("The bootstrap password doesn't meet the password policy");
-        }
 
         User admin = new User();
         admin.setId(UUID.randomUUID().toString());

@@ -13,6 +13,7 @@ import org.springframework.beans.factory.annotation.Autowired;
 import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
+import org.springframework.jdbc.core.JdbcTemplate;
 import org.springframework.test.context.bean.override.mockito.MockitoBean;
 import org.springframework.test.web.servlet.MvcResult;
 
@@ -56,6 +57,7 @@ class PasswordResetTest extends AbstractIntegrationTest {
 
     @MockitoBean private PasswordResetMailer mailer;
     @Autowired private PasswordResetTokens tokens;
+    @Autowired private JdbcTemplate jdbc;
 
     private Tenant owner;
 
@@ -318,5 +320,12 @@ class PasswordResetTest extends AbstractIntegrationTest {
     void noLinkIsSentWithoutARegisteredEmail() throws Exception {
         forgot("nobody@test.agafari.local", "198.51.100.91");
         verify(mailer, after(300).never()).sendResetLink(anyString(), anyString());
+    }
+
+    // AGF-S2-66 AC7: only a Super Admin's reset belongs in the admin audit log
+    @Test
+    void anOwnersResetIsNotInTheAdminAuditLog() throws Exception {
+        assertThat(resetWith(requestToken(), NEW_PASSWORD)).isEqualTo(200);
+        assertThat(jdbc.queryForObject("select count(*) from admin_audit_event", Integer.class)).isZero();
     }
 }

@@ -1,6 +1,7 @@
 package com.agafari.com.security;
 
 import com.agafari.com.email.EmailDeliveryException;
+import com.agafari.com.enums.UserRole;
 import com.agafari.com.exception.PasswordResetLinkException;
 import com.agafari.com.exception.PasswordResetUnavailableException;
 import com.agafari.com.jpa.entity.User;
@@ -31,6 +32,7 @@ public class PasswordResetService {
     private final PasswordEncoder passwordEncoder;
     private final PasswordResetTokens tokens;
     private final PasswordResetMailer mailer;
+    private final AdminAuditService audit;
     private final ExecutorService passwordResetDeliveryExecutor;
 
     @Value("${app.password-reset.link-base-url:}")
@@ -75,6 +77,9 @@ public class PasswordResetService {
 
         int updated = userRepo.updatePasswordHashIfUnchanged(user.getId(), currentHash, passwordEncoder.encode(newPassword));
         if (updated != 1) throw invalid("password_changed");
+        if (user.getRole() == UserRole.ADMIN) { // AGF-S2-66: saved together with the new password
+            audit.success(AdminAuditService.PASSWORD_RESET, user.getId(), LogMasking.maskEmail(user.getEmail()), "USER", user.getId());
+        }
 
         log.info("event=password_reset.completed userId={}", user.getId());
     }

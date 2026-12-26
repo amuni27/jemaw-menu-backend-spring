@@ -1,5 +1,6 @@
 package com.agafari.com.restaurantads;
 
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import com.agafari.com.service.EntitlementService;
 import com.agafari.com.service.RestaurantAdService;
 import com.agafari.com.support.AbstractIntegrationTest;
@@ -133,5 +134,17 @@ class RestaurantAdImageTest extends AbstractIntegrationTest {
         storedObject(9L * 1024 * 1024, "image/jpeg");
         confirm(key, "Alt", 0).andExpect(status().isBadRequest()); // over the 8 MB policy
         assertThat(jdbc.queryForObject("select image_key is null from restaurant_ad where id = ?", Boolean.class, id)).isTrue();
+    }
+
+    // AGF-S2-65 AC2
+    @Test
+    void whenStorageCantBeReachedConfirmingSaysSoAndNothingChanges() throws Exception {
+        String key = presign("image/png");
+        when(s3Client.headObject(any(HeadObjectRequest.class))).thenThrow(ApiCallTimeoutException.create(6000));
+
+        confirm(key, "Alt", 0).andExpect(status().isServiceUnavailable()).andExpect(jsonPath("$.code").value("STORAGE_UNAVAILABLE"));
+
+        assertThat(jdbc.queryForObject("select image_key is null and row_version = 0 from restaurant_ad where id = ?", Boolean.class, id)).isTrue();
+        assertThat(jdbc.queryForObject("select count(*) from admin_audit_event where outcome = 'FAILURE' and detail like '%storage_unavailable%'", Integer.class)).isEqualTo(1);
     }
 }

@@ -11,6 +11,7 @@ import com.agafari.com.exception.AdVersionConflictException;
 import com.agafari.com.exception.BadRequestException;
 import com.agafari.com.exception.FieldValidationException;
 import com.agafari.com.exception.NotFoundException;
+import com.agafari.com.exception.StorageUnavailableException;
 import com.agafari.com.jpa.entity.AgafariAd;
 import com.agafari.com.jpa.repository.AgafariAdRepository;
 import com.agafari.com.security.AdminAuditService;
@@ -168,6 +169,7 @@ public class AgafariAdService {
             try {
                 head = s3Client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
             } catch (Exception e) {
+                if (StorageUnavailableException.isCause(e)) throw new StorageUnavailableException(e);
                 throw new BadRequestException("Image not found in storage (upload not completed)");
             }
             String problem = ImagePolicy.problemWith(head, ext);
@@ -230,6 +232,9 @@ public class AgafariAdService {
             throw new AdVersionConflictException();
         } catch (FieldValidationException | BadRequestException e) {
             audit.failure(REJECTED, adminId, actor, "invalid");
+            throw e;
+        } catch (StorageUnavailableException e) {
+            audit.failure(REJECTED, adminId, actor, "storage_unavailable");
             throw e;
         } catch (AdVersionConflictException e) {
             audit.failure(REJECTED, adminId, actor, "version_conflict");

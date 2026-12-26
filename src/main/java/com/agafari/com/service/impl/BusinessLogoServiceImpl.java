@@ -6,6 +6,7 @@ import com.agafari.com.dto.response.BusinessResponse;
 import com.agafari.com.dto.response.PresignLogoResponse;
 import com.agafari.com.exception.BadRequestException;
 import com.agafari.com.exception.NotFoundException;
+import com.agafari.com.exception.StorageUnavailableException;
 import com.agafari.com.jpa.repository.BusinessRepository;
 import com.agafari.com.security.CurrentUser;
 import com.agafari.com.service.BusinessLogoService;
@@ -78,6 +79,7 @@ public class BusinessLogoServiceImpl implements BusinessLogoService {
         try {
             head = s3Client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
         } catch (Exception e) {
+            if (StorageUnavailableException.isCause(e)) throw new StorageUnavailableException(e);
             throw new BadRequestException("Logo not found in storage (upload not completed)");
         }
 

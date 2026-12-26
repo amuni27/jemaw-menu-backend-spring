@@ -42,6 +42,7 @@ public final class FlywayBaselineGuard {
             "users.email_verified_at"); // V10: AGF-S2-22
     public static final List<String> LATER_MIGRATION_TABLES = List.of("special", "category_special", "menu_view_daily",
             "business_menu_palette", // V24: AGF-S2-41
+            "menu_colors_switch", // V25: AGF-S2-62
             "admin_audit_event", // V11: AGF E4-M1
             "monetization_config", // V12: AGF E4-M2
             "subscription_plan", "business_subscription", // V13: AGF E4-M3

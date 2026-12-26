@@ -332,6 +332,7 @@ abstract class FinancialSuiteBase extends PaymentOutcomeTestBase {
         String fn = "r416_fault_" + name, seq = "r416_hits_" + name;
         faults.add(name);
         jdbc.execute("create sequence " + seq);
+        jdbc.execute("grant usage on sequence " + seq + " to public"); // AGF-S2-70: the application's user hits the trigger
         jdbc.execute("create function " + fn + "() returns trigger language plpgsql as $f$ begin if " + condition + " then perform nextval('" + seq + "'); "
                 + "raise exception 'R4-16 injected fault % witness=%', '" + name + "', (" + witness + "); end if; return new; end $f$");
         jdbc.execute("create trigger " + fn + " before " + op + " on " + table + " for each row execute function " + fn + "()");

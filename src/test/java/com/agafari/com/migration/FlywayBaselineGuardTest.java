@@ -3,6 +3,7 @@ package com.agafari.com.migration;
 import com.agafari.com.config.FlywayBaselineGuard;
 import com.agafari.com.config.FlywayConfig;
 import com.agafari.com.support.AbstractIntegrationTest;
+import com.zaxxer.hikari.HikariDataSource;
 import org.flywaydb.core.Flyway;
 import org.junit.jupiter.api.AfterEach;
 import org.junit.jupiter.api.Test;
@@ -13,6 +14,7 @@ import org.springframework.jdbc.core.JdbcTemplate;
 import javax.sql.DataSource;
 import java.nio.charset.StandardCharsets;
 import java.sql.Connection;
+import java.sql.SQLException;
 import java.util.LinkedHashMap;
 import java.util.List;
 import java.util.Map;
@@ -262,7 +264,7 @@ class FlywayBaselineGuardTest extends AbstractIntegrationTest {
         jdbc.execute("insert into " + LEGACY + ".menu_type (id, name, \"createdAt\", \"updatedAt\") values ('mt-drinks', 'Beverages', now(), now())");
         jdbc.execute("alter table " + LEGACY + ".business add column country varchar(2)");
 
-        assertThatThrownBy(() -> new FlywayConfig().guardedMigration().migrate(appLikeFlyway()))
+        assertThatThrownBy(() -> new FlywayConfig().guardedMigration(false, "", "", null).migrate(appLikeFlyway()))
                 .isInstanceOf(IllegalStateException.class)
                 .hasMessageContaining("D12")
                 .hasMessageContaining("D14");
@@ -275,9 +277,9 @@ class FlywayBaselineGuardTest extends AbstractIntegrationTest {
         assertThat(businessColumns).contains("country").doesNotContain("time_zone", "location_url"); // left exactly as found
     }
 
-    private Flyway appLikeFlyway() {
+    private Flyway appLikeFlyway() throws SQLException {
         // same settings as application.yml (Decision A); the prod profile would add only flyway.enabled
-        return Flyway.configure().dataSource(dataSource).schemas(LEGACY).locations("classpath:db/migration")
+        return Flyway.configure().dataSource(dataSource.unwrap(HikariDataSource.class)).schemas(LEGACY).locations("classpath:db/migration")
                 .baselineOnMigrate(true).baselineVersion("1").load();
     }
 

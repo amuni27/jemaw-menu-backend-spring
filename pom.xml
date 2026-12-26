@@ -94,7 +94,7 @@
         <dependency>
             <groupId>org.postgresql</groupId>
             <artifactId>postgresql</artifactId>
-            <scope>runtime</scope>
+            <!-- compile scope: DatabaseUsers uses the driver to hash a password (AGF-S2-70) -->
         </dependency>
         <dependency>
             <groupId>org.projectlombok</groupId>

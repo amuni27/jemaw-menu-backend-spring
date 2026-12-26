@@ -65,6 +65,12 @@ public class ApiExceptionHandler {
                 .body(ApiError.of(HttpStatus.TOO_MANY_REQUESTS, RateLimitedException.CODE, e.getMessage()));
     }
 
+    // AGF-S2-69
+    @ExceptionHandler(AdminTwoStepException.class)
+    public ResponseEntity<ApiError> adminTwoStep(AdminTwoStepException e) {
+        return ResponseEntity.status(e.getStatus()).body(ApiError.of(e.getStatus(), e.getCode(), e.getMessage()));
+    }
+
     // AGF-S2-13A
     @ExceptionHandler(PasswordResetLinkException.class)
     public ResponseEntity<ApiError> resetLink(PasswordResetLinkException e) {

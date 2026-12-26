@@ -54,6 +54,28 @@ public class AuthRateLimiter {
         windows.remove("login-email:" + normalize(email));
     }
 
+    /**
+     * AGF-S2-69: before each try of a Super Admin's second step (same limit as wrong passwords). Counted and checked in one
+     * step, so parallel tries can't pass the limit together.
+     */
+    public void countTwoStep(String userId) {
+        if (!props.enabled()) return;
+        String key = "two-step:" + userId;
+        RateLimitProperties.Rule limit = props.loginPerEmail();
+        boolean[] allowed = {false};
+        windows.compute(key, (k, w) -> {
+            Instant now = clock.instant();
+            Window current = w == null || expired(w, limit, now) ? new Window(now, 0) : w;
+            allowed[0] = current.count() < limit.limit();
+            return allowed[0] ? new Window(current.start(), current.count() + 1) : current;
+        });
+        if (!allowed[0]) refuseIfBlocked("two_step", key, limit, userId);
+    }
+
+    public void twoStepSucceeded(String userId) {
+        windows.remove("two-step:" + userId);
+    }
+
     // ------------------------------------------------------------------ attempt-based rules
 
     public void countRegistration(String ip) {

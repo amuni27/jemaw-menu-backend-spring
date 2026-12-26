@@ -21,6 +21,11 @@ public class AdminAuditService {
     public static final String PASSWORD_RESET = "ADMIN_PASSWORD_RESET";
     public static final String LOGIN_SUCCEEDED = "ADMIN_LOGIN_SUCCEEDED";
     public static final String LOGIN_FAILED = "ADMIN_LOGIN_FAILED";
+    // AGF-S2-69
+    public static final String TWO_STEP_SET_UP = "ADMIN_TWO_STEP_SET_UP";
+    public static final String TWO_STEP_BACKUP_CODE_USED = "ADMIN_TWO_STEP_BACKUP_CODE_USED";
+    public static final String TWO_STEP_BACKUP_CODES_RENEWED = "ADMIN_TWO_STEP_BACKUP_CODES_RENEWED";
+    public static final String TWO_STEP_RESET = "ADMIN_TWO_STEP_RESET";
     public static final String SYSTEM = "system";
 
     private final AdminAuditEventRepository events;

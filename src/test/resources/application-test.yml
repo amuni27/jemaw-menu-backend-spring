@@ -24,6 +24,8 @@ app:
   admin: # AGF E4-M1: explicitly authorizes the first-admin bootstrap in this local/test profile (credentials: env only)
     bootstrap:
       environment-authorized: true
+    two-step: # AGF-S2-69: off here; no real data
+      required: false
   email-verification: # AGF-S2-22
     secret: test-only-email-verification-secret-distinct-77
     link-base-url: http://frontend.test.invalid/auth/verify-email

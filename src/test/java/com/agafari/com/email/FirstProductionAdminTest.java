@@ -6,6 +6,7 @@ import com.agafari.com.jpa.entity.User;
 import com.agafari.com.jpa.repository.UserRepository;
 import com.agafari.com.security.AdminBootstrap;
 import com.agafari.com.security.AuthRateLimiter;
+import com.agafari.com.support.AuthenticatorApp;
 import com.agafari.com.support.TestDataFactory;
 import com.agafari.com.support.TestcontainersConfiguration;
 import org.junit.jupiter.api.AfterAll;
@@ -46,6 +47,7 @@ import static org.springframework.test.web.servlet.request.MockMvcRequestBuilder
 @TestPropertySource(properties = {"app.admin.bootstrap.email= First.Admin@Agafari.test ", "app.admin.bootstrap.password=",
         "app.email.provider=resend", "app.email.api-key=" + FakeResend.KEY, "app.email.from=" + FakeResend.FROM,
         "app.password-reset.link-base-url=https://menu.site.test/auth/reset-password",
+        "app.admin.two-step.required=false", "app.admin.two-step.secret=test-only-two-step-secret-first-production-admin", // AGF-S2-69: "false" must not matter
         "app.email-verification.secret=", "app.email-verification.link-base-url="})
 @Import({TestcontainersConfiguration.class, TestDataFactory.class})
 @ExtendWith(OutputCaptureExtension.class)
@@ -111,10 +113,17 @@ class FirstProductionAdminTest {
         String reset = "{\"token\":\"" + link.group(1) + "\",\"newPassword\":\"" + PASSWORD + "\"}";
         assertThat(send("/api/auth/reset-password", reset)).isEqualTo(200);
         assertThat(send("/api/auth/reset-password", reset)).as("the link works once").isEqualTo(400);
-        assertThat(send("/api/admin/auth/login", "{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}")).isEqualTo(200);
-        assertThat(audit()).hasSize(3);
+        // AGF-S2-69 AC1: production asks for the second step although the setting says no
+        String login = mockMvc.perform(post("/api/admin/auth/login").contentType(MediaType.APPLICATION_JSON)
+                .content("{\"email\":\"" + EMAIL + "\",\"password\":\"" + PASSWORD + "\"}")).andReturn().getResponse().getContentAsString();
+        assertThat(login).contains("SETUP_REQUIRED").doesNotContain("\"token\"");
+        var twoStep = JsonMapper.shared().readTree(login).get("twoStep");
+        String key = twoStep.get("key").asString();
+        assertThat(send("/api/admin/auth/two-step", "{\"ticket\":\"" + twoStep.get("ticket").asString() + "\",\"code\":\"" + AuthenticatorApp.code(key, 0) + "\"}")).isEqualTo(200);
+        assertThat(audit()).hasSize(4);
         assertThat(audit().get(1)).startsWith("ADMIN_PASSWORD_RESET/SUCCESS/").doesNotContain(EMAIL);
-        assertThat(audit().get(2)).startsWith("ADMIN_LOGIN_SUCCEEDED/SUCCESS/");
+        assertThat(audit().get(2)).startsWith("ADMIN_TWO_STEP_SET_UP/SUCCESS/");
+        assertThat(audit().get(3)).startsWith("ADMIN_LOGIN_SUCCEEDED/SUCCESS/");
 
         // AC3: the next starts change nothing, with the same address, another one or an invalid one
         String hash = users.findByEmail(EMAIL).orElseThrow().getPasswordHash();
@@ -126,6 +135,6 @@ class FirstProductionAdminTest {
 
         // AC8
         assertThat(output.getAll()).contains("event=admin.bootstrap.created")
-                .doesNotContainIgnoringCase(EMAIL).doesNotContain(PASSWORD, link.group(1), "#token=");
+                .doesNotContainIgnoringCase(EMAIL).doesNotContain(PASSWORD, key, link.group(1), "#token=");
     }
 }

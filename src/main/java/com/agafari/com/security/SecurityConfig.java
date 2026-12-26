@@ -44,6 +44,7 @@ public class SecurityConfig {
                                 "/api/auth/reset-password",
                                 "/api/auth/verify-email", // AGF-S2-22 (resend stays signed-in only)
                                 "/api/admin/auth/login", // AGF E4-M1 (every other /api/admin/** path needs ROLE_ADMIN)
+                                "/api/admin/auth/two-step", // AGF-S2-69: needs the ticket from the password step
                                 "/api/demo/**", // only exists in -Pdemo builds (local demo outbox)
                                 "/actuator/**",
                                 "/venue/**",

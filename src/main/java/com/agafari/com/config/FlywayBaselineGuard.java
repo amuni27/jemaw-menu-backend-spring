@@ -44,6 +44,7 @@ public final class FlywayBaselineGuard {
             "business_menu_palette", // V24: AGF-S2-41
             "menu_colors_switch", // V25: AGF-S2-62
             "owner_activity_event", // V27: AGF-S2-67
+            "admin_two_step", "admin_backup_code", // V28: AGF-S2-69
             "admin_audit_event", // V11: AGF E4-M1
             "monetization_config", // V12: AGF E4-M2
             "subscription_plan", "business_subscription", // V13: AGF E4-M3

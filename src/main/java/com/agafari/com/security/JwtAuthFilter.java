@@ -29,6 +29,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
     private final JwtService jwtService;
     private final UserDetailsService userDetailsService;
     private final SecurityErrorResponses errorResponses;
+    private final AdminTwoStepCrypto twoStep;
 
     @Override
     protected boolean shouldNotFilter(HttpServletRequest request) {
@@ -37,6 +38,7 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         return path.startsWith("/api/auth/register")
                 || path.startsWith("/api/auth/login")
                 || path.equals("/api/admin/auth/login") // AGF E4-M1: a stale admin token must not affect sign-in
+                || path.equals("/api/admin/auth/two-step") // AGF-S2-69: the same for its second step
                 || path.startsWith("/swagger-ui")
                 || path.startsWith("/v3/api-docs")
                 || path.equals("/swagger-ui.html")
@@ -64,10 +66,12 @@ public class JwtAuthFilter extends OncePerRequestFilter {
         // They are logged at WARN by reason only: never the token, and no stack trace.
         String email;
         String userId;
+        boolean twoStepDone;
         try {
             Claims claims = jwtService.extractAllClaims(authHeader.substring(7));
             email = claims.getSubject();
             userId = claims.get("userId", String.class);
+            twoStepDone = Boolean.TRUE.equals(claims.get(JwtService.TWO_STEP_CLAIM));
         } catch (JwtException | IllegalArgumentException e) {
             log.warn("event=auth.token_rejected reason={}", e.getClass().getSimpleName());
             SecurityContextHolder.clearContext();
@@ -98,6 +102,13 @@ public class JwtAuthFilter extends OncePerRequestFilter {
             if (!user.isEnabled()) {
                 log.warn("event=auth.account_inactive path={}", request.getRequestURI());
                 errorResponses.accountInactive(response);
+                return;
+            }
+
+            // AGF-S2-69: where the second step is required, a Super Admin's token from the password alone is worth nothing
+            if (twoStep.required() && !twoStepDone && user.getAuthorities().stream().anyMatch(a -> "ROLE_ADMIN".equals(a.getAuthority()))) {
+                log.warn("event=auth.token_rejected reason=second_step_missing");
+                filterChain.doFilter(request, response);
                 return;
             }
 

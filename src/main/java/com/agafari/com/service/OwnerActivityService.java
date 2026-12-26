@@ -17,6 +17,8 @@ import org.springframework.transaction.support.TransactionTemplate;
 
 import java.math.BigDecimal;
 import java.time.Clock;
+import java.util.List;
+import java.util.Map;
 
 /**
  * AGF-S2-67: the history of important owner changes. A change and its entry are saved together or not at all; only sign-ins
@@ -48,6 +50,13 @@ public class OwnerActivityService {
     public static final String DISH = "DISH";
     public static final String SPECIAL = "SPECIAL";
     public static final String CATEGORY_DISCOUNT = "CATEGORY_DISCOUNT";
+
+    /** AGF-S2-68: the parts a Super Admin can narrow the history to. Every action above belongs to exactly one. */
+    public static final Map<String, List<String>> GROUPS = Map.of(
+            "account", List.of(SIGN_IN_SUCCEEDED, SIGN_IN_FAILED, SIGN_IN_EMAIL_CHANGED, PASSWORD_CHANGED, PASSWORD_RESET),
+            "prices", List.of(DISH_PRICE_CHANGED, SPECIAL_PRICE_CHANGED, CATEGORY_DISCOUNT_CHANGED),
+            "publishing", List.of(MENU_PUBLISHED, MENU_UNPUBLISHED),
+            "deletes", List.of(MENU_DELETED, CATEGORY_DELETED, DISH_DELETED, SPECIAL_DELETED, CATEGORY_DISCOUNT_DELETED));
 
     private final OwnerActivityEventRepository events;
     private final BusinessRepository businesses;

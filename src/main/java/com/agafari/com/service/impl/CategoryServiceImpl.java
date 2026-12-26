@@ -13,6 +13,7 @@ import com.agafari.com.jpa.repository.CategoryRepository;
 import com.agafari.com.jpa.repository.MenuItemRepository;
 import com.agafari.com.jpa.repository.MenuRepository;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.service.CategoryService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.stereotype.Service;
@@ -31,6 +32,7 @@ public class CategoryServiceImpl implements CategoryService {
     private final MenuRepository menuRepo;
     private final MenuItemRepository menuItemRepo;
     private final CurrentUser currentUser;
+    private final OwnerActivityService activity; // AGF-S2-67
 
     //---------------------------------------------
     // LIST
@@ -124,6 +126,7 @@ public class CategoryServiceImpl implements CategoryService {
             throw new BadRequestException("Category has items; delete items first");
         }
 
+        activity.change(OwnerActivityService.CATEGORY_DELETED, OwnerActivityService.CATEGORY, category.getId(), category.getName(), null, null);
         categoryRepo.delete(category);
     }
 

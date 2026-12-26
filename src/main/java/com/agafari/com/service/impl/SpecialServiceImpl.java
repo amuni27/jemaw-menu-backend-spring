@@ -11,6 +11,7 @@ import com.agafari.com.jpa.repository.BusinessRepository;
 import com.agafari.com.jpa.repository.MenuItemRepository;
 import com.agafari.com.jpa.repository.SpecialRepository;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.service.CurrencyPolicy;
 import com.agafari.com.service.ScheduleRules;
 import com.agafari.com.service.SpecialSchedule;
@@ -39,6 +40,7 @@ public class SpecialServiceImpl {
     private final MenuItemRepository items;
     private final BusinessRepository businesses;
     private final CurrentUser currentUser;
+    private final OwnerActivityService activity; // AGF-S2-67
 
     private volatile Clock clock = Clock.systemUTC(); // replaceable in tests (as in S2-26)
 
@@ -65,7 +67,9 @@ public class SpecialServiceImpl {
         special.setBusiness(business);
         special.setMenuItem(item);
         apply(special, req, true);
-        return toResponse(specials.save(special), business);
+        special = specials.save(special);
+        recordPrice(special, item.getName(), null, special.getSpecialPrice());
+        return toResponse(special, business);
     }
 
     @Transactional
@@ -73,16 +77,33 @@ public class SpecialServiceImpl {
         String businessId = currentUser.businessId();
         Special special = specials.findByIdAndBusiness_Id(id, businessId).orElseThrow(() -> new NotFoundException("Special not found"));
         boolean dishChanged = req.getMenuItemId() != null && !req.getMenuItemId().equals(special.getMenuItem().getId());
+        BigDecimal oldPrice = special.getSpecialPrice();
+        String oldDish = special.getMenuItem().getName();
         if (dishChanged) special.setMenuItem(ownDish(req.getMenuItemId(), businessId));
         apply(special, req, dishChanged);
-        return toResponse(specials.save(special), special.getBusiness());
+        special = specials.save(special);
+        String dish = special.getMenuItem().getName();
+        if (dishChanged) { // the old dish loses the price, the new one gets it
+            recordPrice(special, oldDish, oldPrice, null);
+            recordPrice(special, dish, null, special.getSpecialPrice());
+        } else if (oldPrice.compareTo(special.getSpecialPrice()) != 0) {
+            recordPrice(special, dish, oldPrice, special.getSpecialPrice());
+        }
+        return toResponse(special, special.getBusiness());
     }
 
     @Transactional
     public void delete(String id) {
         Special special = specials.findByIdAndBusiness_Id(id, currentUser.businessId())
                 .orElseThrow(() -> new NotFoundException("Special not found"));
+        activity.change(OwnerActivityService.SPECIAL_DELETED, OwnerActivityService.SPECIAL, special.getId(), special.getMenuItem().getName(),
+                OwnerActivityService.price(special.getSpecialPrice()), null);
         specials.delete(special);
+    }
+
+    private void recordPrice(Special special, String dish, BigDecimal oldPrice, BigDecimal newPrice) {
+        activity.change(OwnerActivityService.SPECIAL_PRICE_CHANGED, OwnerActivityService.SPECIAL, special.getId(), dish,
+                OwnerActivityService.price(oldPrice), OwnerActivityService.price(newPrice));
     }
 
     private MenuItem ownDish(String itemId, String businessId) {

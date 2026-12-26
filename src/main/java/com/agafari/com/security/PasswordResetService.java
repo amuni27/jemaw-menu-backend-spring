@@ -5,6 +5,7 @@ import com.agafari.com.enums.UserRole;
 import com.agafari.com.exception.PasswordResetLinkException;
 import com.agafari.com.exception.PasswordResetUnavailableException;
 import com.agafari.com.jpa.entity.User;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.jpa.repository.UserRepository;
 import lombok.RequiredArgsConstructor;
 import lombok.extern.slf4j.Slf4j;
@@ -33,6 +34,7 @@ public class PasswordResetService {
     private final PasswordResetTokens tokens;
     private final PasswordResetMailer mailer;
     private final AdminAuditService audit;
+    private final OwnerActivityService activity;
     private final ExecutorService passwordResetDeliveryExecutor;
 
     @Value("${app.password-reset.link-base-url:}")
@@ -80,6 +82,7 @@ public class PasswordResetService {
         if (user.getRole() == UserRole.ADMIN) { // AGF-S2-66: saved together with the new password
             audit.success(AdminAuditService.PASSWORD_RESET, user.getId(), LogMasking.maskEmail(user.getEmail()), "USER", user.getId());
         }
+        activity.account(OwnerActivityService.PASSWORD_RESET, user); // AGF-S2-67: owners
 
         log.info("event=password_reset.completed userId={}", user.getId());
     }

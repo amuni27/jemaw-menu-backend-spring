@@ -9,6 +9,7 @@ import com.agafari.com.exception.NotFoundException;
 import com.agafari.com.jpa.entity.User;
 import com.agafari.com.jpa.repository.UserRepository;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.service.JwtService;
 import com.agafari.com.validation.StrongPasswordValidator;
 import com.agafari.com.service.UserService;
@@ -28,6 +29,7 @@ public class UserServiceImpl implements UserService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final EmailVerificationService emailVerification; // AGF-S2-22
+    private final OwnerActivityService activity; // AGF-S2-67
 
     @Override
     @Transactional
@@ -57,6 +59,7 @@ public class UserServiceImpl implements UserService {
                 if (userRepo.findByEmail(newEmail).isPresent()) {
                     throw new ConflictException("This email is already registered");
                 }
+                activity.emailChanged(user, user.getEmail(), newEmail);
                 user.setEmail(newEmail);
                 user.setEmailVerifiedAt(null); // AGF-S2-22: the new address must be verified again
                 emailChanged = true;

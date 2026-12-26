@@ -38,3 +38,5 @@ cloudflare:
   publicBaseUrl: https://images.test.invalid
 # AGF E4-M5: tests run the trial expiry job directly (controlled clock), never on a schedule
 app.monetization.trial-expiry-cron: "-"
+# AGF-S2-67: tests run the cleanup directly, never on a schedule
+app.owner-activity.cleanup-cron: "-"

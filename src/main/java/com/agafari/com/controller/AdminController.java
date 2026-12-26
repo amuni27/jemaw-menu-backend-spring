@@ -10,6 +10,7 @@ import com.agafari.com.jpa.repository.OwnerActivityEventRepository;
 import com.agafari.com.jpa.repository.UserRepository;
 import com.agafari.com.security.AdminAuthService;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import lombok.RequiredArgsConstructor;
 import org.springframework.data.domain.PageRequest;
 import org.springframework.http.ResponseEntity;
@@ -51,12 +52,18 @@ public class AdminController {
         return ResponseEntity.ok(new AdminAuditPage(items, page, size, result.getTotalElements()));
     }
 
-    /** AGF-S2-67: what one restaurant's owner changed, newest first (entries of the last 12 months). */
+    /** AGF-S2-67: what one restaurant's owner changed, newest first (entries of the last 12 months). AGF-S2-68: optionally one group of actions. */
     @GetMapping("/businesses/{businessId}/activity")
-    public ResponseEntity<OwnerActivityPage> ownerActivity(@PathVariable String businessId, @RequestParam(defaultValue = "0") int page,
+    public ResponseEntity<OwnerActivityPage> ownerActivity(@PathVariable String businessId, @RequestParam(required = false) String group,
+                                                           @RequestParam(defaultValue = "0") int page,
                                                            @RequestParam(defaultValue = "50") int size) {
         requirePage(page, size);
-        var result = ownerActivity.findByBusinessIdOrderByOccurredAtDescIdDesc(businessId, PageRequest.of(page, size));
+        if (group != null && !OwnerActivityService.GROUPS.containsKey(group)) {
+            throw new BadRequestException("group must be account, prices, publishing or deletes");
+        }
+        var pages = PageRequest.of(page, size);
+        var result = group == null ? ownerActivity.findByBusinessIdOrderByOccurredAtDescIdDesc(businessId, pages)
+                : ownerActivity.findByBusinessIdAndActionInOrderByOccurredAtDescIdDesc(businessId, OwnerActivityService.GROUPS.get(group), pages);
         var items = result.getContent().stream().map(e -> new OwnerActivityPage.Item(e.getId(), e.getOccurredAt(), e.getActorLabel(), e.getAction(),
                 e.getTargetType(), e.getTargetId(), e.getTargetName(), e.getOldValue(), e.getNewValue())).toList();
         return ResponseEntity.ok(new OwnerActivityPage(items, page, size, result.getTotalElements()));

@@ -7,12 +7,16 @@ import org.springframework.data.jpa.repository.Modifying;
 import org.springframework.data.jpa.repository.Query;
 import org.springframework.data.repository.Repository;
 
+import java.util.Collection;
+
 /** AGF-S2-67: insert, read, and the 12-month cleanup only. */
 public interface OwnerActivityEventRepository extends Repository<OwnerActivityEvent, String> {
 
     OwnerActivityEvent save(OwnerActivityEvent event);
 
     Page<OwnerActivityEvent> findByBusinessIdOrderByOccurredAtDescIdDesc(String businessId, Pageable pageable);
+
+    Page<OwnerActivityEvent> findByBusinessIdAndActionInOrderByOccurredAtDescIdDesc(String businessId, Collection<String> actions, Pageable pageable);
 
     /** The same limit and clock as the database rule in V27. */
     @Modifying

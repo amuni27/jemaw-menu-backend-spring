@@ -268,4 +268,40 @@ class OwnerActivityTest extends AbstractIntegrationTest {
         mockMvc.perform(get(path)).andExpect(status().isUnauthorized());
         mockMvc.perform(get(path).header("Authorization", data.bearer(owner))).andExpect(status().isForbidden());
     }
+
+    /** AGF-S2-68: the tabs of the portal's owner history page. */
+    @Test
+    void aGroupNarrowsTheHistoryAndEveryActionIsInExactlyOne() throws Exception { // S2-68 AC5, AC12, AC13
+        Map<String, List<String>> groups = Map.of(
+                "account", List.of("SIGN_IN_SUCCEEDED", "SIGN_IN_FAILED", "SIGN_IN_EMAIL_CHANGED", "PASSWORD_CHANGED", "PASSWORD_RESET"),
+                "prices", List.of("DISH_PRICE_CHANGED", "SPECIAL_PRICE_CHANGED", "CATEGORY_DISCOUNT_CHANGED"),
+                "publishing", List.of("MENU_PUBLISHED", "MENU_UNPUBLISHED"),
+                "deletes", List.of("MENU_DELETED", "CATEGORY_DELETED", "DISH_DELETED", "SPECIAL_DELETED", "CATEGORY_DISCOUNT_DELETED"));
+        Tenant other = data.tenant("other");
+        groups.values().forEach(actions -> actions.forEach(action -> {
+            action(action, owner.businessId());
+            action(action, other.businessId());
+        }));
+        String path = "/api/admin/businesses/" + owner.businessId() + "/activity";
+        String admin = data.adminBearer(data.admin("reader"));
+
+        for (var group : groups.entrySet()) {
+            String json = mockMvc.perform(get(path).param("group", group.getKey()).header("Authorization", admin)).andExpect(status().isOk())
+                    .andExpect(jsonPath("$.total").value(group.getValue().size())).andReturn().getResponse().getContentAsString();
+            assertThat(JsonPath.<List<String>>read(json, "$.items[*].action")).containsExactlyInAnyOrderElementsOf(group.getValue());
+            mockMvc.perform(get(path).param("group", group.getKey())).andExpect(status().isUnauthorized());
+            mockMvc.perform(get(path).param("group", group.getKey()).header("Authorization", data.bearer(owner))).andExpect(status().isForbidden());
+        }
+        mockMvc.perform(get(path).header("Authorization", admin)).andExpect(jsonPath("$.total").value(15)); // as before
+        mockMvc.perform(get(path).param("group", "deletes").param("size", "2").param("page", "2").header("Authorization", admin))
+                .andExpect(jsonPath("$.total").value(5)).andExpect(jsonPath("$.items.length()").value(1));
+        for (String unknown : List.of("everything", "PRICES", "")) {
+            mockMvc.perform(get(path).param("group", unknown).header("Authorization", admin)).andExpect(status().isBadRequest());
+        }
+    }
+
+    private void action(String action, String business) {
+        jdbc.update("insert into owner_activity_event (id, occurred_at, business_id, actor_user_id, actor_label, action) values (?, now(), ?, 'u', 'h***@test', ?)",
+                UUID.randomUUID().toString(), business, action);
+    }
 }

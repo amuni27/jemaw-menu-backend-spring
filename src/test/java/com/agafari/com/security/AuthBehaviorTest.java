@@ -2,6 +2,7 @@ package com.agafari.com.security;
 
 import com.agafari.com.enums.UserRole;
 import com.agafari.com.enums.UserStatus;
+import com.agafari.com.jpa.entity.User;
 import com.agafari.com.jpa.repository.UserRepository;
 import com.agafari.com.service.JwtService;
 import com.agafari.com.support.AbstractIntegrationTest;
@@ -20,6 +21,7 @@ import org.springframework.boot.test.system.CapturedOutput;
 import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.MvcResult;
+import org.springframework.test.web.servlet.request.MockHttpServletRequestBuilder;
 
 import java.nio.charset.StandardCharsets;
 import java.time.Instant;
@@ -264,6 +266,79 @@ class AuthBehaviorTest extends AbstractIntegrationTest {
                 .andExpect(jsonPath("$.user.email").value("alpha.new@test.agafari.local"));
     }
 
+    // ---------------------------------------------------------------------------------------
+    // AGF-S2-63: a token works only for the account it was issued to
+    // ---------------------------------------------------------------------------------------
+
+    @Test
+    void anOldTokenNeverOpensTheAccountThatTookOverItsEmail(CapturedOutput output) throws Exception {
+        Tenant alpha = data.tenant("alpha");
+        Tenant beta = data.tenant("beta");
+        String freedEmail = alpha.owner().getEmail();
+        String oldBearer = data.bearer(alpha);
+        String newToken = changeEmail(oldBearer, "alpha.new@test.agafari.local");
+        takeEmail(beta, freedEmail);
+        String betaToken = login(freedEmail, TestDataFactory.PASSWORD);
+
+        // AC1, AC2: nothing of the other restaurant, and no fresh token
+        assertRefused(get("/api/menus"), oldBearer);
+        assertRefused(get("/api/auth/me"), oldBearer);
+        // AC3: no change either
+        assertRefused(patch("/api/user").contentType(MediaType.APPLICATION_JSON).content("{\"fullName\":\"Changed\"}"), oldBearer);
+        assertThat(users.findById(beta.owner().getId()).orElseThrow().getFullName()).isEqualTo("beta Owner");
+
+        // AC4: each owner's own token opens their own account
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + newToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.id").value(alpha.owner().getId()));
+        mockMvc.perform(get("/api/auth/me").header("Authorization", "Bearer " + betaToken))
+                .andExpect(status().isOk())
+                .andExpect(jsonPath("$.user.id").value(beta.owner().getId()));
+        assertNoTokenOrStackTrace(output, oldBearer.substring(7));
+    }
+
+    @Test
+    void anotherAccountsStatusIsNotRevealed() throws Exception {
+        Tenant beta = data.tenant("beta");
+        setStatus(beta, UserStatus.SUSPENDED);
+        String foreign = jwtService.signToken(beta.owner().getEmail(), "someone-else", "other-business", "VENUE");
+
+        assertRefused(get("/api/menus"), "Bearer " + foreign); // AC5: the same 401, not ACCOUNT_INACTIVE
+    }
+
+    @Test
+    void aTokenWithoutAUserIdIsRefused() throws Exception {
+        Tenant owner = data.tenant("alpha");
+        String withoutId = Jwts.builder()
+                .subject(owner.owner().getEmail())
+                .expiration(Date.from(Instant.now().plus(1, ChronoUnit.HOURS)))
+                .signWith(Keys.hmacShaKeyFor(jwtSecret.getBytes(StandardCharsets.UTF_8)))
+                .compact();
+
+        assertRefused(get("/api/menus"), "Bearer " + withoutId); // AC6
+    }
+
+    @Test
+    void theRefusalIsLoggedByReasonOnly(CapturedOutput output) throws Exception {
+        Tenant owner = data.tenant("alpha");
+        String foreign = jwtService.signToken(owner.owner().getEmail(), "someone-else", "other-business", "VENUE");
+
+        assertRefused(get("/api/menus"), "Bearer " + foreign);
+
+        assertNoTokenOrStackTrace(output, foreign);
+        assertThat(output.getAll().lines().filter(l -> l.contains("reason=account_mismatch"))).hasSize(1) // AC8
+                .allSatisfy(l -> assertThat(l).doesNotContain(owner.owner().getEmail(), owner.owner().getId(), "someone-else"));
+    }
+
+    @Test
+    void aSuperAdminTokenForAnotherAccountIsRefused() throws Exception {
+        User admin = data.admin("root");
+        String foreign = jwtService.signToken(admin.getEmail(), "someone-else", null, "ADMIN");
+
+        assertRefused(get("/api/admin/me"), "Bearer " + foreign);
+        mockMvc.perform(get("/api/admin/me").header("Authorization", data.adminBearer(admin))).andExpect(status().isOk());
+    }
+
     @Test
     void emailChangeRequiresCurrentPassword() throws Exception {
         Tenant owner = data.tenant("alpha");
@@ -325,6 +400,29 @@ class AuthBehaviorTest extends AbstractIntegrationTest {
                 .andExpect(status().isOk())
                 .andReturn();
         return com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.token");
+    }
+
+    private String changeEmail(String bearer, String email) throws Exception {
+        MvcResult result = mockMvc.perform(patch("/api/user").header("Authorization", bearer)
+                        .contentType(MediaType.APPLICATION_JSON)
+                        .content("{\"email\":\"" + email + "\",\"currentPassword\":\"" + TestDataFactory.PASSWORD + "\"}"))
+                .andExpect(status().isOk())
+                .andReturn();
+        return com.jayway.jsonpath.JsonPath.read(result.getResponse().getContentAsString(), "$.token");
+    }
+
+    /** The other owner's account now has this address, as if it had been registered with it. */
+    private void takeEmail(Tenant tenant, String email) {
+        var user = users.findById(tenant.owner().getId()).orElseThrow();
+        user.setEmail(email);
+        users.save(user);
+    }
+
+    private void assertRefused(MockHttpServletRequestBuilder request, String bearer) throws Exception {
+        mockMvc.perform(request.header("Authorization", bearer))
+                .andExpect(status().isUnauthorized())
+                .andExpect(jsonPath("$.code").value("AUTH_REQUIRED"))
+                .andExpect(content().string(not(containsString("eyJ"))));
     }
 
     private static void assertNoTokenOrStackTrace(CapturedOutput output, String token) {

@@ -11,6 +11,7 @@ import com.agafari.com.dto.response.UploadInfo;
 import com.agafari.com.enums.MenuItemStatus;
 import com.agafari.com.exception.BadRequestException;
 import com.agafari.com.exception.NotFoundException;
+import com.agafari.com.exception.StorageUnavailableException;
 import com.agafari.com.jpa.entity.Category;
 import com.agafari.com.jpa.entity.Menu;
 import com.agafari.com.jpa.entity.MenuItem;
@@ -190,6 +191,7 @@ public class MenuItemServiceImpl implements MenuItemService {
         try {
             head = s3Client.headObject(HeadObjectRequest.builder().bucket(bucket).key(reqKey).build());
         } catch (Exception e) {
+            if (StorageUnavailableException.isCause(e)) throw new StorageUnavailableException(e);
             throw new BadRequestException("Image not found in storage (upload not completed)");
         }
 

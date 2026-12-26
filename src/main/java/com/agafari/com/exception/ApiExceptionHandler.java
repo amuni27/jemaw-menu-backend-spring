@@ -110,6 +110,13 @@ public class ApiExceptionHandler {
                 .body(ApiError.of(HttpStatus.SERVICE_UNAVAILABLE, EmailDeliveryFailedException.CODE, e.getMessage()));
     }
 
+    @ExceptionHandler(StorageUnavailableException.class)
+    public ResponseEntity<ApiError> storageUnavailable(StorageUnavailableException e) {
+        log.warn("event=storage.unavailable errorClass={}", e.getCause().getClass().getSimpleName()); // never the key or address
+        return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)
+                .body(ApiError.of(HttpStatus.SERVICE_UNAVAILABLE, StorageUnavailableException.CODE, e.getMessage()));
+    }
+
     @ExceptionHandler(EmailVerificationUnavailableException.class)
     public ResponseEntity<ApiError> emailVerificationUnavailable(EmailVerificationUnavailableException e) {
         return ResponseEntity.status(HttpStatus.SERVICE_UNAVAILABLE)

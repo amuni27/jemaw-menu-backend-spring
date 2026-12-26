@@ -19,6 +19,7 @@ import com.agafari.com.dto.response.MenuTypeResponse;
 import com.agafari.com.enums.MenuVisibility;
 import com.agafari.com.exception.BadRequestException;
 import com.agafari.com.exception.NotFoundException;
+import com.agafari.com.exception.StorageUnavailableException;
 import com.agafari.com.jpa.entity.Business;
 import com.agafari.com.jpa.entity.Menu;
 import com.agafari.com.jpa.entity.MenuType;
@@ -39,6 +40,7 @@ import org.springframework.stereotype.Service;
 
 import java.util.List;
 import java.util.UUID;
+import java.util.concurrent.atomic.AtomicBoolean;
 
 @Service
 @RequiredArgsConstructor
@@ -207,6 +209,7 @@ public class MenuServiceImpl implements MenuService {
         int categoriesCopied = 0;
         int itemsCopied = 0;
         int imagesNotCopied = 0;
+        AtomicBoolean storageDown = new AtomicBoolean();
 
         for (Category category : categoryRepo.findByMenu_IdAndMenu_Business_IdOrderBySortOrderAscCreatedAtAsc(menuId, businessId)) {
             Category newCategory = new Category();
@@ -223,7 +226,7 @@ public class MenuServiceImpl implements MenuService {
                 newItem = menuItemRepo.save(newItem); // the id names the image key
                 itemsCopied++;
 
-                if (item.getImageUrl() != null && !copyImage(item.getImageUrl(), newItem, copy.getId())) {
+                if (item.getImageUrl() != null && !copyImage(item.getImageUrl(), newItem, copy.getId(), storageDown)) {
                     imagesNotCopied++;
                 }
             }
@@ -272,9 +275,10 @@ public class MenuServiceImpl implements MenuService {
 
     /**
      * Copies the source image into the new item's own prefix, keeping the file name, and points the new item at it.
-     * Returns false (item stays without an image) if storage refuses the copy. Keys are never logged (S1-16).
+     * Returns false (item stays without an image) if storage refuses the copy. Once storage can't be reached, the menu's
+     * other images aren't tried, so the waits don't add up (AGF-S2-65). Keys are never logged (S1-16).
      */
-    private boolean copyImage(String sourceImage, MenuItem newItem, String menuId) {
+    private boolean copyImage(String sourceImage, MenuItem newItem, String menuId, AtomicBoolean storageDown) {
         String sourceKey = sourceImage.trim();
         if (sourceKey.startsWith("http")) {
             String base = publicBaseUrl.replaceAll("/$", "") + "/";
@@ -285,6 +289,7 @@ public class MenuServiceImpl implements MenuService {
             sourceKey = sourceKey.substring(base.length());
         }
         sourceKey = sourceKey.replaceAll("^/+", "");
+        if (storageDown.get()) return false;
 
         String fileName = sourceKey.substring(sourceKey.lastIndexOf('/') + 1);
         String targetKey = ImagePolicy.itemPrefix(newItem.getId()) + "/" + fileName;
@@ -294,6 +299,7 @@ public class MenuServiceImpl implements MenuService {
                     .destinationBucket(bucket).destinationKey(targetKey)
                     .build());
         } catch (SdkException e) {
+            storageDown.set(StorageUnavailableException.isCause(e));
             log.warn("event=menu.duplicate.image_copy_failed menuId={} errorClass={}", menuId, e.getClass().getSimpleName());
             return false;
         }

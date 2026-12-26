@@ -1,5 +1,6 @@
 package com.agafari.com.controller;
 
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import com.agafari.com.jpa.repository.BusinessRepository;
 import com.agafari.com.support.AbstractIntegrationTest;
 import com.agafari.com.support.TestDataFactory;
@@ -160,6 +161,20 @@ class BusinessLogoTest extends AbstractIntegrationTest {
         setLogoKey(owner, key(owner, "png"));
         mockMvc.perform(delete("/api/business/{id}/logo", owner.businessId()))
                 .andExpect(status().isUnauthorized());
+        assertThat(logoKey(owner)).isEqualTo(key(owner, "png"));
+    }
+
+    // AGF-S2-65 AC2
+    @Test
+    void whenStorageCantBeReachedConfirmingSaysSoAndKeepsTheLogo() throws Exception {
+        setLogoKey(owner, key(owner, "png"));
+        when(s3Client.headObject(any(HeadObjectRequest.class))).thenThrow(ApiCallTimeoutException.create(6000));
+
+        mockMvc.perform(post("/api/business/{id}/logo/confirm", owner.businessId()).header("Authorization", data.bearer(owner))
+                        .contentType(MediaType.APPLICATION_JSON).content("{\"objectKey\":\"" + key(owner, "webp") + "\"}"))
+                .andExpect(status().isServiceUnavailable())
+                .andExpect(jsonPath("$.code").value("STORAGE_UNAVAILABLE"));
+
         assertThat(logoKey(owner)).isEqualTo(key(owner, "png"));
     }
 }

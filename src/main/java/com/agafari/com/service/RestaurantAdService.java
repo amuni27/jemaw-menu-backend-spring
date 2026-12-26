@@ -14,6 +14,7 @@ import com.agafari.com.exception.FieldValidationException;
 import com.agafari.com.exception.NotFoundException;
 import com.agafari.com.exception.RestaurantAdLimitException;
 import com.agafari.com.exception.RestaurantAdsNotEntitledException;
+import com.agafari.com.exception.StorageUnavailableException;
 import com.agafari.com.jpa.entity.AdContent;
 import com.agafari.com.jpa.entity.Business;
 import com.agafari.com.jpa.entity.RestaurantAd;
@@ -196,6 +197,7 @@ public class RestaurantAdService {
             try {
                 head = s3Client.headObject(HeadObjectRequest.builder().bucket(bucket).key(key).build());
             } catch (Exception e) {
+                if (StorageUnavailableException.isCause(e)) throw new StorageUnavailableException(e);
                 throw new BadRequestException("Image not found in storage (upload not completed)");
             }
             String problem = ImagePolicy.problemWith(head, ext);
@@ -264,6 +266,9 @@ public class RestaurantAdService {
             throw new AdVersionConflictException();
         } catch (FieldValidationException | BadRequestException e) {
             reject(userId, actor, businessId, "invalid");
+            throw e;
+        } catch (StorageUnavailableException e) {
+            reject(userId, actor, businessId, "storage_unavailable");
             throw e;
         } catch (AdVersionConflictException e) {
             reject(userId, actor, businessId, "stale");

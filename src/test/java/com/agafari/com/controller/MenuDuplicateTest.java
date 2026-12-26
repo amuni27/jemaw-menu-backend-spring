@@ -1,5 +1,6 @@
 package com.agafari.com.controller;
 
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import com.agafari.com.enums.MenuItemStatus;
 import com.agafari.com.enums.MenuVisibility;
 import com.agafari.com.enums.SpiceLevel;
@@ -23,6 +24,8 @@ import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 import software.amazon.awssdk.core.exception.SdkClientException;
 import software.amazon.awssdk.services.s3.model.CopyObjectRequest;
+import software.amazon.awssdk.services.s3.model.CopyObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -368,5 +371,49 @@ class MenuDuplicateTest extends AbstractIntegrationTest {
                 .andExpect(status().isOk())
                 .andExpect(jsonPath("$[0].id").value(copyId));
         assertThat(menus.findAll()).extracting(Menu::getName).containsExactlyInAnyOrder("Lunch", "Lunch (copy)");
+    }
+
+    /** Doro Wat has a photo already; Beef Tibs and Spiced Tea get one each, and Secret Special one that is stored elsewhere. */
+    private void threePhotosAndOneStoredElsewhere() {
+        tibs.setImageUrl("agafari/menu-items/tibs/main.jpg");
+        tea.setImageUrl("agafari/menu-items/tea/main.jpg");
+        secret.setImageUrl("https://elsewhere.example/secret.jpg");
+        items.saveAll(List.of(tibs, tea, secret));
+    }
+
+    // AGF-S2-65 AC5
+    @Test
+    void whenStorageCantBeReachedTheOtherPhotosAreNotTried() throws Exception {
+        threePhotosAndOneStoredElsewhere();
+        when(s3Client.copyObject(any(CopyObjectRequest.class))).thenThrow(ApiCallTimeoutException.create(6000));
+
+        String copyId = newMenuId(duplicate(lunch, owner, null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.itemsCopied").value(4))
+                .andExpect(jsonPath("$.imagesNotCopied").value(3)));
+
+        verify(s3Client, times(1)).copyObject(any(CopyObjectRequest.class));
+        assertThat(copyOf(copyId, "Doro Wat").getImageUrl()).isNull();
+        assertThat(copyOf(copyId, "Beef Tibs").getImageUrl()).isNull();
+        assertThat(copyOf(copyId, "Spiced Tea").getImageUrl()).isNull();
+        assertThat(copyOf(copyId, "Secret Special").getImageUrl()).isEqualTo("https://elsewhere.example/secret.jpg");
+    }
+
+    // AGF-S2-65 AC6
+    @Test
+    void aPhotoMissingInStorageDoesNotStopTheOthers() throws Exception {
+        threePhotosAndOneStoredElsewhere();
+        when(s3Client.copyObject(any(CopyObjectRequest.class)))
+                .thenThrow(NoSuchKeyException.builder().statusCode(404).build())
+                .thenReturn(CopyObjectResponse.builder().build());
+
+        String copyId = newMenuId(duplicate(lunch, owner, null)
+                .andExpect(status().isCreated())
+                .andExpect(jsonPath("$.imagesNotCopied").value(1)));
+
+        verify(s3Client, times(3)).copyObject(any(CopyObjectRequest.class));
+        assertThat(copyOf(copyId, "Doro Wat").getImageUrl()).isNull();
+        assertThat(copyOf(copyId, "Beef Tibs").getImageUrl()).isNotNull();
+        assertThat(copyOf(copyId, "Spiced Tea").getImageUrl()).isNotNull();
     }
 }

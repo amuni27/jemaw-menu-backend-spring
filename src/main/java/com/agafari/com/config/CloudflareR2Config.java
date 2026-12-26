@@ -11,6 +11,7 @@ import software.amazon.awssdk.services.s3.S3Configuration;
 import software.amazon.awssdk.services.s3.presigner.S3Presigner;
 
 import java.net.URI;
+import java.time.Duration;
 
 @Configuration
 public class CloudflareR2Config {
@@ -36,12 +37,17 @@ public class CloudflareR2Config {
         return StaticCredentialsProvider.create(credentials);
     }
 
+    /** AGF-S2-65: the SDK's own limits let one call wait for two minutes, and callers may hold a database connection. */
+    private static final Duration ONE_TRY = Duration.ofSeconds(3);
+    private static final Duration WHOLE_CALL = Duration.ofSeconds(6);
+
     /**
      * ✅ S3Client for HEAD/GET/DELETE etc.
      */
     @Bean
     public S3Client s3Client() {
         return S3Client.builder()
+                .overrideConfiguration(limits -> limits.apiCallAttemptTimeout(ONE_TRY).apiCallTimeout(WHOLE_CALL))
                 .region(Region.US_EAST_1) // any region works for R2, but required by SDK
                 .credentialsProvider(creds())
                 .endpointOverride(URI.create(endpoint))

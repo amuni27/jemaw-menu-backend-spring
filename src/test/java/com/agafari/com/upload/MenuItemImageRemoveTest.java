@@ -1,5 +1,6 @@
 package com.agafari.com.upload;
 
+import software.amazon.awssdk.core.exception.ApiCallTimeoutException;
 import com.agafari.com.jpa.entity.Menu;
 import com.agafari.com.jpa.entity.MenuItem;
 import com.agafari.com.jpa.repository.MenuItemRepository;
@@ -16,9 +17,12 @@ import org.springframework.boot.test.system.OutputCaptureExtension;
 import org.springframework.http.MediaType;
 import org.springframework.test.web.servlet.ResultActions;
 import software.amazon.awssdk.core.exception.SdkClientException;
+import software.amazon.awssdk.core.exception.SdkException;
 import software.amazon.awssdk.services.s3.model.DeleteObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectRequest;
 import software.amazon.awssdk.services.s3.model.HeadObjectResponse;
+import software.amazon.awssdk.services.s3.model.NoSuchKeyException;
+import software.amazon.awssdk.services.s3.model.S3Exception;
 
 import java.math.BigDecimal;
 import java.util.List;
@@ -29,6 +33,7 @@ import static org.hamcrest.Matchers.not;
 import static org.hamcrest.Matchers.nullValue;
 import static org.mockito.ArgumentMatchers.any;
 import static org.mockito.Mockito.never;
+import static org.mockito.Mockito.reset;
 import static org.mockito.Mockito.times;
 import static org.mockito.Mockito.verify;
 import static org.mockito.Mockito.when;
@@ -238,5 +243,35 @@ class MenuItemImageRemoveTest extends AbstractIntegrationTest {
         mockMvc.perform(get("/api/menus/{id}/preview", lunch.getId()).header("Authorization", data.bearer(owner)))
                 .andExpect(status().isOk())
                 .andExpect(content().string(not(containsString("menu-items"))));
+    }
+
+    // AGF-S2-65 AC2: nothing changes, and the owner learns that the storage is the problem
+    @Test
+    void whenStorageCantBeReachedConfirmingSaysSoAndKeepsThePhoto(CapturedOutput output) throws Exception {
+        String pngKey = "agafari/menu-items/" + doro.getId() + "/main.png";
+        for (SdkException failure : List.of(ApiCallTimeoutException.create(6000), SdkClientException.create("no connection " + pngKey),
+                S3Exception.builder().statusCode(500).message("server error " + pngKey).build())) {
+            when(s3Client.headObject(any(HeadObjectRequest.class))).thenThrow(failure);
+
+            confirm(pngKey).andExpect(status().isServiceUnavailable())
+                    .andExpect(jsonPath("$.code").value("STORAGE_UNAVAILABLE"))
+                    .andExpect(jsonPath("$.message").value("Image storage isn't answering right now. Please try again in a few minutes."));
+            assertThat(reload(doro).getImageUrl()).isEqualTo(doroKey);
+            reset(s3Client);
+        }
+        assertThat(output.getAll()).contains("event=storage.unavailable").doesNotContain(pngKey);
+    }
+
+    // AGF-S2-65 AC3
+    @Test
+    void whenStorageHasNoSuchFileConfirmingKeepsItsOwnMessage() throws Exception {
+        for (S3Exception failure : List.of(NoSuchKeyException.builder().statusCode(404).build(), (S3Exception) S3Exception.builder().statusCode(403).build())) {
+            when(s3Client.headObject(any(HeadObjectRequest.class))).thenThrow(failure);
+
+            confirm("agafari/menu-items/" + doro.getId() + "/main.png").andExpect(status().isBadRequest())
+                    .andExpect(jsonPath("$.message").value("Image not found in storage (upload not completed)"));
+            assertThat(reload(doro).getImageUrl()).isEqualTo(doroKey);
+            reset(s3Client);
+        }
     }
 }

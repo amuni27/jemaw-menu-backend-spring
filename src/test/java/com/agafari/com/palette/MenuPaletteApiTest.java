@@ -1,7 +1,7 @@
 package com.agafari.com.palette;
 
 import com.agafari.com.dto.request.MenuPaletteRequest;
-import com.agafari.com.service.MenuPaletteService;
+import com.agafari.com.service.MenuColorsSwitchService;
 import com.agafari.com.support.AbstractIntegrationTest;
 import com.agafari.com.support.TestDataFactory.Tenant;
 import org.junit.jupiter.api.AfterEach;
@@ -32,20 +32,26 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 /** AGF-S2-41 (AC3, AC8, AC9, AC10): the owner's palette endpoints. */
 class MenuPaletteApiTest extends AbstractIntegrationTest {
 
-    @Autowired private MenuPaletteService palettes;
+    @Autowired private MenuColorsSwitchService colors;
     @Autowired private JdbcTemplate jdbc;
 
     private Tenant owner;
 
     @BeforeEach
     void on() {
-        palettes.setEnabled(true);
+        turn(true);
         owner = data.tenant("alpha");
     }
 
     @AfterEach
     void off() {
-        palettes.setEnabled(false);
+        colors.setReleased(false);
+    }
+
+    /** Released and turned on, or turned off by the Super Admin (AGF-S2-62) */
+    private void turn(boolean on) {
+        colors.setReleased(true);
+        jdbc.update("insert into menu_colors_switch (id, enabled, updated_at, updated_by) values (1, ?, now(), 'u') on conflict (id) do update set enabled = excluded.enabled", on);
     }
 
     private ResultActions read(Tenant who, String businessId) throws Exception {
@@ -165,7 +171,7 @@ class MenuPaletteApiTest extends AbstractIntegrationTest {
     @Test
     void whileTheSwitchIsOffPublishingIsRefusedAndTheSavedChoiceIsKept() throws Exception {
         publish(owner, owner.businessId(), "honey", null).andExpect(status().isOk());
-        palettes.setEnabled(false);
+        turn(false);
 
         read(owner, owner.businessId()).andExpect(status().isOk()).andExpect(jsonPath("$.enabled").value(false))
                 .andExpect(jsonPath("$.palette").value("classic")).andExpect(jsonPath("$.rowVersion").value(nullValue()));
@@ -175,7 +181,7 @@ class MenuPaletteApiTest extends AbstractIntegrationTest {
         read(other, owner.businessId()).andExpect(status().isForbidden());
 
         assertThat(saved(owner.businessId())).containsExactly("honey:0");
-        palettes.setEnabled(true);
+        turn(true);
         read(owner, owner.businessId()).andExpect(jsonPath("$.palette").value("honey"));
     }
 

@@ -1,7 +1,7 @@
 package com.agafari.com.palette;
 
 import com.agafari.com.jpa.repository.BusinessMenuPaletteRepository;
-import com.agafari.com.service.MenuPaletteService;
+import com.agafari.com.service.MenuColorsSwitchService;
 import com.agafari.com.support.AbstractIntegrationTest;
 import com.agafari.com.support.TestDataFactory.Tenant;
 import org.junit.jupiter.api.AfterEach;
@@ -25,7 +25,7 @@ import static org.springframework.test.web.servlet.result.MockMvcResultMatchers.
 class GuestMenuPaletteTest extends AbstractIntegrationTest {
 
     @MockitoSpyBean private BusinessMenuPaletteRepository repository;
-    @Autowired private MenuPaletteService palettes;
+    @Autowired private MenuColorsSwitchService colors;
     @Autowired private JdbcTemplate jdbc;
     @Value("${app.menu-palettes-enabled}") private boolean configured;
 
@@ -40,13 +40,19 @@ class GuestMenuPaletteTest extends AbstractIntegrationTest {
         menuId = menu.getId();
         data.item(data.category(menu, "Mains"), "Doro Wat");
         original = guest(); // the switch is off: today's response
-        palettes.setEnabled(true);
+        turn(true);
     }
 
     @AfterEach
     void off() {
-        palettes.setEnabled(false);
+        colors.setReleased(false);
         reset(repository);
+    }
+
+    /** Released and turned on, or turned off by the Super Admin (AGF-S2-62) */
+    private void turn(boolean on) {
+        colors.setReleased(true);
+        jdbc.update("insert into menu_colors_switch (id, enabled, updated_at, updated_by) values (1, ?, now(), 'u') on conflict (id) do update set enabled = excluded.enabled", on);
     }
 
     private String guest() throws Exception {
@@ -98,7 +104,7 @@ class GuestMenuPaletteTest extends AbstractIntegrationTest {
             assertThat(preview()).as(name).doesNotContain("menuPalette");
         }
         save("honey");
-        palettes.setEnabled(false);
+        turn(false);
         assertThat(guest()).as("switch off").isEqualTo(original);
         assertThat(preview()).doesNotContain("menuPalette");
     }

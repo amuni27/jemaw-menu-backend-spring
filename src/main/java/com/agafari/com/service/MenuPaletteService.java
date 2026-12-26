@@ -10,7 +10,6 @@ import com.agafari.com.jpa.entity.BusinessMenuPalette;
 import com.agafari.com.jpa.repository.BusinessMenuPaletteRepository;
 import com.agafari.com.security.CurrentUser;
 import lombok.extern.slf4j.Slf4j;
-import org.springframework.beans.factory.annotation.Value;
 import org.springframework.dao.DataIntegrityViolationException;
 import org.springframework.dao.OptimisticLockingFailureException;
 import org.springframework.stereotype.Service;
@@ -21,9 +20,9 @@ import java.util.Objects;
 import java.util.Set;
 
 /**
- * AGF-S2-41: one approved guest menu palette per restaurant, stored by name. Only while
- * {@code app.menu-palettes-enabled} is on (default false); while off every menu is Agafari Classic, publishing is refused
- * and saved choices are kept. Guests get a name only for an approved palette other than Classic; anything else, also an
+ * AGF-S2-41: one approved guest menu palette per restaurant, stored by name. Only while menu colors are released and turned
+ * on ({@link MenuColorsSwitchService}, AGF-S2-62); while off every menu is Agafari Classic, publishing is refused and saved
+ * choices are kept. Guests get a name only for an approved palette other than Classic; anything else, also an
  * error, means Classic and never stops the menu.
  */
 @Slf4j
@@ -36,29 +35,23 @@ public class MenuPaletteService {
 
     private final BusinessMenuPaletteRepository palettes;
     private final CurrentUser currentUser;
-    private volatile boolean enabled;
+    private final MenuColorsSwitchService colors;
 
-    public MenuPaletteService(BusinessMenuPaletteRepository palettes, CurrentUser currentUser,
-                              @Value("${app.menu-palettes-enabled:false}") boolean enabled) {
+    public MenuPaletteService(BusinessMenuPaletteRepository palettes, CurrentUser currentUser, MenuColorsSwitchService colors) {
         this.palettes = palettes;
         this.currentUser = currentUser;
-        this.enabled = enabled;
-    }
-
-    /** Tests only: the switch itself comes from configuration. */
-    public void setEnabled(boolean enabled) {
-        this.enabled = enabled;
+        this.colors = colors;
     }
 
     public MenuPaletteResponse get(String businessId) {
         String own = currentUser.requireOwnBusiness(businessId);
-        if (!enabled) return new MenuPaletteResponse(false, CLASSIC, null);
+        if (!colors.isOn()) return new MenuPaletteResponse(false, CLASSIC, null);
         return palettes.findById(own).map(MenuPaletteService::response).orElseGet(() -> new MenuPaletteResponse(true, CLASSIC, null));
     }
 
     public MenuPaletteResponse publish(String businessId, MenuPaletteRequest request) {
         String own = currentUser.requireOwnBusiness(businessId);
-        if (!enabled) throw new ConflictException("Menu colors aren't available yet. Your menu keeps its current look.");
+        if (!colors.isOn()) throw new ConflictException("Menu colors aren't available yet. Your menu keeps its current look.");
         if (!PALETTES.contains(request.palette())) throw new FieldValidationException(Map.of("palette", "Choose one of the listed palettes"));
         BusinessMenuPalette saved = palettes.findById(own).orElseGet(() -> new BusinessMenuPalette(own));
         if (!Objects.equals(saved.getRowVersion(), request.rowVersion())) throw new MenuPaletteVersionConflictException();
@@ -72,9 +65,9 @@ public class MenuPaletteService {
 
     /** Adds the published palette's name to a loaded guest menu or owner preview. Never fails the menu. */
     public void apply(PublicBusinessMenuResponse menu) {
-        if (!enabled) return;
         String businessId = menu.getBusiness().getId();
         try {
+            if (!colors.isOn()) return;
             palettes.findById(businessId).map(BusinessMenuPalette::getPalette)
                     .filter(p -> PALETTES.contains(p) && !CLASSIC.equals(p))
                     .ifPresent(menu.getBusiness()::setMenuPalette);

@@ -27,6 +27,7 @@ import com.agafari.com.jpa.repository.BusinessHoursRepository;
 import com.agafari.com.jpa.repository.BusinessRepository;
 import com.agafari.com.jpa.repository.UserRepository;
 import com.agafari.com.service.JwtService;
+import com.agafari.com.service.OwnerActivityService;
 import jakarta.transaction.Transactional;
 import lombok.RequiredArgsConstructor;
 import org.springframework.beans.factory.annotation.Value;
@@ -50,6 +51,7 @@ public class AuthService {
     private final PasswordEncoder passwordEncoder;
     private final JwtService jwtService;
     private final EmailVerificationService emailVerification; // AGF-S2-22
+    private final OwnerActivityService activity; // AGF-S2-67
 
     @Value("${cloudflare.publicBaseUrl}")
     private String publicBaseUrl;
@@ -197,12 +199,14 @@ public class AuthService {
         if (StrongPasswordValidator.exceedsBcryptLimit(req.getPassword())
                 || !passwordEncoder.matches(req.getPassword(), user.getPasswordHash())) {
             log.warn("event=auth.login.invalid_password email={} userId={}", LogMasking.maskEmail(email), user.getId());
+            activity.signIn(OwnerActivityService.SIGN_IN_FAILED, user);
             throw new BadRequestException("Invalid credentials");
         }
 
         // Checked after the password, so the account status is only revealed to someone who knows it
         if (user.getStatus() != UserStatus.ACTIVE) {
             log.warn("event=auth.login.account_inactive userId={} status={}", user.getId(), user.getStatus());
+            activity.signIn(OwnerActivityService.SIGN_IN_FAILED, user);
             throw new AccountInactiveException();
         }
 
@@ -213,6 +217,8 @@ public class AuthService {
                 });
 
         String token = jwtService.signToken(user.getEmail(), user.getId(), biz.getId(), user.getRole().name());
+
+        activity.signIn(OwnerActivityService.SIGN_IN_SUCCEEDED, user);
 
         long ms = System.currentTimeMillis() - start;
         log.info("event=auth.login.success email={} userId={} businessId={} role={} duration_ms={}",
@@ -322,6 +328,7 @@ public class AuthService {
 
         user.setPasswordHash(passwordEncoder.encode(req.getNewPassword()));
         userRepo.save(user);
+        activity.account(OwnerActivityService.PASSWORD_CHANGED, user);
 
         log.info("event=auth.change_password.success email={} userId={}", LogMasking.maskEmail(email), user.getId());
     }

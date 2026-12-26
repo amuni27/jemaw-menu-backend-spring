@@ -19,6 +19,7 @@ import com.agafari.com.jpa.repository.CategoryRepository;
 import com.agafari.com.jpa.repository.MenuItemRepository;
 import com.agafari.com.jpa.repository.MenuRepository;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.service.ImagePolicy;
 import com.agafari.com.service.MenuItemService;
 import com.agafari.com.dto.request.ItemReorderRequest;
@@ -47,6 +48,7 @@ import java.util.stream.Collectors;
 public class MenuItemServiceImpl implements MenuItemService {
 
     private final CurrentUser currentUser;
+    private final OwnerActivityService activity; // AGF-S2-67
     private final MenuRepository menuRepo;
     private final CategoryRepository categoryRepo;
     private final MenuItemRepository itemRepo;
@@ -301,6 +303,7 @@ public class MenuItemServiceImpl implements MenuItemService {
         // AGF-S2-23: omitted = unchanged; blank clears
         if (req.getNameAm() != null) item.setNameAm(AmharicText.normalize(req.getNameAm()));
         if (req.getDescriptionAm() != null) item.setDescriptionAm(AmharicText.normalize(req.getDescriptionAm()));
+        BigDecimal oldPrice = item.getPrice();
         if (req.getPrice() != null) item.setPrice(money(req.getPrice()));
 
         // block manual URL updates
@@ -322,6 +325,10 @@ public class MenuItemServiceImpl implements MenuItemService {
         if (req.getStatus() != null) item.setStatus(req.getStatus());
 
         item = itemRepo.save(item);
+        if (oldPrice.compareTo(item.getPrice()) != 0) { // 8 and 8.00 are the same price
+            activity.change(OwnerActivityService.DISH_PRICE_CHANGED, OwnerActivityService.DISH, item.getId(), item.getName(),
+                    OwnerActivityService.price(oldPrice), OwnerActivityService.price(item.getPrice()));
+        }
         return toResponsePublicUrl(item);
     }
 
@@ -359,6 +366,8 @@ public class MenuItemServiceImpl implements MenuItemService {
         MenuItem item = itemRepo.findByIdAndMenu_Business_Id(itemId, businessId)
                 .orElseThrow(() -> new NotFoundException("Item not found"));
 
+        activity.change(OwnerActivityService.DISH_DELETED, OwnerActivityService.DISH, item.getId(), item.getName(),
+                OwnerActivityService.price(item.getPrice()), null);
         itemRepo.delete(item);
     }
 

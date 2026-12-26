@@ -29,6 +29,7 @@ import com.agafari.com.jpa.repository.MenuItemRepository;
 import com.agafari.com.jpa.repository.MenuRepository;
 import com.agafari.com.jpa.repository.MenuTypeRepository;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.security.EmailVerificationService;
 import com.agafari.com.service.MenuService;
 import com.agafari.com.service.CurrencyPolicy;
@@ -56,6 +57,7 @@ public class MenuServiceImpl implements MenuService {
     private final MenuItemRepository menuItemRepo;
 
     private final CurrentUser currentUser;
+    private final OwnerActivityService activity; // AGF-S2-67
     private final EmailVerificationService emailVerification; // AGF-S2-22
     private final com.agafari.com.service.PublishEligibility publishEligibility; // AGF BE-4
 
@@ -110,7 +112,9 @@ public class MenuServiceImpl implements MenuService {
             publishEligibility.requireMayPublish(businessId); // AGF BE-4: then the plan (register §52)
         }
 
-        return toResponse(menuRepo.save(menu));
+        menu = menuRepo.save(menu);
+        if (published(menu)) recordVisibility(menu);
+        return toResponse(menu);
     }
 
     @Transactional
@@ -157,7 +161,9 @@ public class MenuServiceImpl implements MenuService {
             publishEligibility.requireMayPublish(businessId); // AGF BE-4 (register §52): the same step, after verification
         }
 
-        return toResponse(menuRepo.save(menu));
+        menu = menuRepo.save(menu);
+        if (wasPublished != published(menu)) recordVisibility(menu);
+        return toResponse(menu);
     }
 
     /**
@@ -173,8 +179,9 @@ public class MenuServiceImpl implements MenuService {
                 .orElseThrow(() -> new NotFoundException("Menu not found"));
 
         // delete children by menuId
-        menuItemRepo.deleteByMenu_Id(menuId);
+        long dishes = menuItemRepo.deleteByMenu_Id(menuId);
 
+        activity.change(OwnerActivityService.MENU_DELETED, OwnerActivityService.MENU, menuId, menu.getName(), String.valueOf(dishes), null);
         menuRepo.delete(menu);
     }
 
@@ -352,6 +359,12 @@ public class MenuServiceImpl implements MenuService {
     }
 
     /** AGF-S2-22: guests can see the menu (active and public). */
+    /** AGF-S2-67: guests can see the menu from now on, or no longer. */
+    private void recordVisibility(Menu menu) {
+        activity.change(published(menu) ? OwnerActivityService.MENU_PUBLISHED : OwnerActivityService.MENU_UNPUBLISHED,
+                OwnerActivityService.MENU, menu.getId(), menu.getName(), null, null);
+    }
+
     private static boolean published(Menu menu) {
         return menu.isActive() && menu.getVisibility() == MenuVisibility.PUBLIC;
     }

@@ -12,6 +12,7 @@ import com.agafari.com.jpa.repository.CategoryRepository;
 import com.agafari.com.jpa.repository.CategorySpecialRepository;
 import com.agafari.com.jpa.repository.MenuItemRepository;
 import com.agafari.com.security.CurrentUser;
+import com.agafari.com.service.OwnerActivityService;
 import com.agafari.com.service.PublicVisibilityPolicy;
 import com.agafari.com.service.ScheduleRules;
 import com.agafari.com.service.SpecialSchedule;
@@ -40,6 +41,7 @@ public class CategorySpecialServiceImpl {
     private final MenuItemRepository items;
     private final BusinessRepository businesses;
     private final CurrentUser currentUser;
+    private final OwnerActivityService activity; // AGF-S2-67
 
     private volatile Clock clock = Clock.systemUTC(); // replaceable in tests
 
@@ -63,7 +65,9 @@ public class CategorySpecialServiceImpl {
         special.setBusiness(business);
         special.setCategory(ownCategory(req.getCategoryId(), business.getId()));
         apply(special, req, true);
-        return toResponse(specials.save(special), business);
+        special = specials.save(special);
+        recordDiscount(special, special.getCategory().getName(), null, special.getDiscountPercent());
+        return toResponse(special, business);
     }
 
     @Transactional
@@ -71,16 +75,33 @@ public class CategorySpecialServiceImpl {
         String businessId = currentUser.businessId();
         CategorySpecial special = specials.findByIdAndBusiness_Id(id, businessId).orElseThrow(() -> new NotFoundException("Category special not found"));
         boolean categoryChanged = req.getCategoryId() != null && !req.getCategoryId().equals(special.getCategory().getId());
+        Integer oldPercent = special.getDiscountPercent();
+        String oldCategory = special.getCategory().getName();
         if (categoryChanged) special.setCategory(ownCategory(req.getCategoryId(), businessId));
         apply(special, req, categoryChanged);
-        return toResponse(specials.save(special), special.getBusiness());
+        special = specials.save(special);
+        String category = special.getCategory().getName();
+        if (categoryChanged) { // the old category loses the discount, the new one gets it
+            recordDiscount(special, oldCategory, oldPercent, null);
+            recordDiscount(special, category, null, special.getDiscountPercent());
+        } else if (!oldPercent.equals(special.getDiscountPercent())) {
+            recordDiscount(special, category, oldPercent, special.getDiscountPercent());
+        }
+        return toResponse(special, special.getBusiness());
     }
 
     @Transactional
     public void delete(String id) {
         CategorySpecial special = specials.findByIdAndBusiness_Id(id, currentUser.businessId())
                 .orElseThrow(() -> new NotFoundException("Category special not found"));
+        activity.change(OwnerActivityService.CATEGORY_DISCOUNT_DELETED, OwnerActivityService.CATEGORY_DISCOUNT, special.getId(),
+                special.getCategory().getName(), OwnerActivityService.percent(special.getDiscountPercent()), null);
         specials.delete(special);
+    }
+
+    private void recordDiscount(CategorySpecial special, String category, Integer oldPercent, Integer newPercent) {
+        activity.change(OwnerActivityService.CATEGORY_DISCOUNT_CHANGED, OwnerActivityService.CATEGORY_DISCOUNT, special.getId(), category,
+                OwnerActivityService.percent(oldPercent), OwnerActivityService.percent(newPercent));
     }
 
     private Business ownBusiness() {

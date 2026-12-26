@@ -43,6 +43,7 @@ public final class FlywayBaselineGuard {
     public static final List<String> LATER_MIGRATION_TABLES = List.of("special", "category_special", "menu_view_daily",
             "business_menu_palette", // V24: AGF-S2-41
             "menu_colors_switch", // V25: AGF-S2-62
+            "owner_activity_event", // V27: AGF-S2-67
             "admin_audit_event", // V11: AGF E4-M1
             "monetization_config", // V12: AGF E4-M2
             "subscription_plan", "business_subscription", // V13: AGF E4-M3
@@ -59,6 +60,7 @@ public final class FlywayBaselineGuard {
     public static final List<String> LATER_MIGRATION_FUNCTIONS =
             List.of("special_business_matches_dish", "category_special_business_matches_category",
                     "admin_audit_event_append_only", // V11: AGF E4-M1
+                    "owner_activity_event_keep", // V27: AGF-S2-67
                     "monetization_config_append_only", // V12: AGF E4-M2
                     "subscription_plan_read_only", "business_subscription_guard", // V13: AGF E4-M3
                     "plan_request_guard", // V14: AGF E4-M4
